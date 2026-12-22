@@ -1,0 +1,15 @@
+# Third-Party Notices
+
+**Kneipe** verwendet ausschließlich Open-Source-Komponenten mit permissiven Lizenzen (MIT / Apache-2.0 / BSD). Das verwendete Deutsche Kartenblatt (`src/themes/german-modern/`) und App-Icon (`public/icons/icon.svg`) wurden speziell für dieses Projekt erstellt und stehen unter MIT / CC0.
+
+## Laufzeit-Abhängigkeiten
+- **React & ReactDOM** — MIT License (Meta Platforms, Inc.)
+- **@capacitor/core** — MIT License (Ionic / OutSystems)
+
+## Build-, Styling- & Test-Werkzeuge
+- **TypeScript** — Apache-2.0 License (Microsoft)
+- **Vite** — MIT License (Evan You & Vite Contributors)
+- **Tailwind CSS** — MIT License (Tailwind Labs)
+- **vite-plugin-pwa & Workbox** — MIT License
+- **Vitest** — MIT License
+- **Playwright** — Apache-2.0 License (Microsoft)
