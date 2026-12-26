@@ -224,7 +224,7 @@ export function RulesWizardModal({
         <div className="px-5 pt-4 pb-3 border-b border-stone-800 flex items-start justify-between gap-2">
           <div>
             <div className="text-[11px] uppercase tracking-wider text-amber-400 font-bold">
-              Regel-Wizard · Schritt {stepIndex + 1} von {total}
+              Regeln · Schritt {stepIndex + 1} von {total}
             </div>
             <h2 className="text-lg sm:text-xl font-black text-white mt-0.5">
               {content.name}

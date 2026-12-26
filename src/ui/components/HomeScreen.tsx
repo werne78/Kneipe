@@ -83,7 +83,7 @@ export function HomeScreen({
             Welches Spiel liegt auf dem Tisch?
           </h1>
           <p className="text-xs sm:text-sm text-emerald-100/80 mt-2 max-w-xl mx-auto">
-            Spiele Skat, Schafkopf oder Doppelkopf komplett lokal gegen Computergegner — ohne Tracking, mit Deutschem &amp; Französischem Blatt und interaktivem Regel-Wizard.
+            Spiele Skat, Schafkopf oder Doppelkopf komplett lokal gegen Computergegner — ohne Tracking, mit Deutschem &amp; Französischem Blatt und interaktiver Regelerklärung.
           </p>
         </div>
 
@@ -130,7 +130,7 @@ export function HomeScreen({
                   onClick={() => onOpenRules(game.id)}
                   className="w-full py-2 px-4 rounded-xl bg-stone-800/90 hover:bg-stone-700 text-stone-200 border border-white/10 font-semibold text-xs sm:text-sm cursor-pointer transition"
                 >
-                  ? Regeln lernen (Wizard)
+                  Regeln lernen
                 </button>
               </div>
             </div>
