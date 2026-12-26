@@ -1,5 +1,6 @@
 import { AI_DIFFICULTY_LABELS, type AIDifficulty } from '../../ai/types';
 import type { AppSettings } from '../../storage/localStore';
+import { CARD_THEME_LIST } from '../../themes';
 
 interface SettingsModalProps {
   settings: AppSettings;
@@ -17,7 +18,7 @@ export function SettingsModal({ settings, onChange, onClose }: SettingsModalProp
     >
       <div
         data-testid="settings-modal"
-        className="w-full max-w-md rounded-2xl bg-stone-950 border border-stone-700 p-5 shadow-2xl space-y-4"
+        className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl bg-stone-950 border border-stone-700 p-5 shadow-2xl space-y-4"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
@@ -29,6 +30,38 @@ export function SettingsModal({ settings, onChange, onClose }: SettingsModalProp
           >
             ✕
           </button>
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold text-stone-300 mb-1.5">
+            Kartenblatt
+          </label>
+          <div className="grid grid-cols-2 gap-2">
+            {CARD_THEME_LIST.map(({ id, theme }) => {
+              const active = settings.cardTheme === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  data-testid={`theme-option-${id}`}
+                  onClick={() => onChange({ ...settings, cardTheme: id })}
+                  className={`flex flex-col items-start gap-1.5 p-2.5 rounded-xl text-left border cursor-pointer transition ${
+                    active
+                      ? 'bg-amber-500/20 text-amber-200 border-amber-400 shadow-md'
+                      : 'bg-stone-900 text-stone-300 border-stone-700 hover:border-stone-500'
+                  }`}
+                >
+                  <div className="flex items-center gap-1">
+                    {theme.renderSuitIcon('eichel', 'w-4 h-4')}
+                    {theme.renderSuitIcon('gruen', 'w-4 h-4')}
+                    {theme.renderSuitIcon('herz', 'w-4 h-4')}
+                    {theme.renderSuitIcon('schellen', 'w-4 h-4')}
+                  </div>
+                  <div className="text-xs font-bold leading-tight">{theme.name}</div>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div>

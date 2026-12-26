@@ -6,7 +6,7 @@
 
 ## Features
 
-- **100 % Open-Source (MIT):** Code, Build-Tooling und eigenes vektorbasiertes **Deutsches Blatt** (Eichel, Grün, Herz, Schellen) als austauschbares SVG-Theme.
+- **100 % Open-Source (MIT):** Code, Build-Tooling und zwei umschaltbare vektorbasierte Kartenblätter: **Deutsches Blatt (Altenburger Stil, MIT/CC0)** sowie **Französisches Blatt (`nikku/skaat-deck`, MIT / Public Domain)**.
 - **Offizielle ISkO-Regeln:** Korrektes Reizen (Vorhand / Mittelhand / Hinterhand), Bedienpflicht, Trumpfhierarchie, Spitzen (*Mit/Ohne*), Überreizen-Abrechnung, Farbspiel, Grand und Null (inkl. Hand, Schneider, Schwarz, Ouvert).
 - **Kontextbezogene Regelerklärungen im Spiel:**
   - Antippen einer nicht spielbaren Karte erklärt konkret anhand der aktuellen Hand und des Stichs, *warum* sie nicht erlaubt ist (inkl. Sonderfall „Unter ist Trumpf").

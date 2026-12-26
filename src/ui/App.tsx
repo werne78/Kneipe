@@ -15,7 +15,7 @@ import {
   type AppSettings,
   type ScoreSheetEntry,
 } from '../storage/localStore';
-import { germanModernTheme } from '../themes/german-modern/GermanModernDeck';
+import { CARD_THEMES } from '../themes';
 import { BiddingPanel } from './components/BiddingPanel';
 import { CardButton } from './components/CardButton';
 import { DeclarationModal } from './components/DeclarationModal';
@@ -39,10 +39,10 @@ function getInitialSeed(): number {
 }
 
 export function App() {
-  const theme = germanModernTheme;
   const { requestAction } = useAIWorker();
 
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
+  const theme = CARD_THEMES[settings.cardTheme] ?? CARD_THEMES['german-classic'];
   const [scores, setScores] = useState<ScoreSheetEntry[]>(() => loadScoreSheet());
   const [gameState, setGameState] = useState<GameState>(() =>
     createInitialGameState(0, getInitialSeed()),

@@ -1,11 +1,13 @@
 import type { AIDifficulty } from '../ai/types';
 import type { PlayerIndex } from '../engine/types';
+import type { CardThemeId } from '../themes';
 
 export interface AppSettings {
   readonly leftAIDifficulty: AIDifficulty;
   readonly rightAIDifficulty: AIDifficulty;
   readonly highlightLegalCards: boolean;
   readonly aiDelayMs: number;
+  readonly cardTheme: CardThemeId;
 }
 
 export interface ScoreSheetEntry {
@@ -26,6 +28,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   rightAIDifficulty: 'intermediate',
   highlightLegalCards: true,
   aiDelayMs: 450,
+  cardTheme: 'german-classic',
 };
 
 export function loadSettings(): AppSettings {
@@ -38,6 +41,10 @@ export function loadSettings(): AppSettings {
       rightAIDifficulty: parsed.rightAIDifficulty ?? DEFAULT_SETTINGS.rightAIDifficulty,
       highlightLegalCards: parsed.highlightLegalCards ?? DEFAULT_SETTINGS.highlightLegalCards,
       aiDelayMs: typeof parsed.aiDelayMs === 'number' ? parsed.aiDelayMs : DEFAULT_SETTINGS.aiDelayMs,
+      cardTheme:
+        parsed.cardTheme === 'french-classic' || parsed.cardTheme === 'german-classic'
+          ? parsed.cardTheme
+          : DEFAULT_SETTINGS.cardTheme,
     };
   } catch {
     return DEFAULT_SETTINGS;

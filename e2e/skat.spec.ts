@@ -134,7 +134,10 @@ test('funktioniert im mobilen Viewport (390x844) komplett offline', async ({ bro
 
   await page.getByTestId('btn-settings').click();
   await expect(page.getByTestId('settings-modal')).toBeVisible();
+  await page.getByTestId('theme-option-french-classic').click();
   await page.getByRole('button', { name: 'Fertig' }).click();
+
+  await expect(page.locator('[data-testid="player-hand"] img').first()).toBeVisible();
 
   await playUntilRoundEnds(page, false);
   await expect(page.getByTestId('scoring-modal')).toBeVisible();
