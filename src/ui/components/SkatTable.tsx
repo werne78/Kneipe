@@ -19,6 +19,7 @@ import { getThrowStyle } from '../utils/throwAnimation';
 import { BiddingPanel } from './BiddingPanel';
 import { CardButton } from './CardButton';
 import { DeclarationModal } from './DeclarationModal';
+import { HandFan } from './HandFan';
 import { ScoreSheetModal } from './ScoreSheetModal';
 import { ScoringModal } from './ScoringModal';
 
@@ -696,46 +697,32 @@ export function SkatTable({
           )}
         </div>
 
-        <div
-          data-testid="player-hand"
-          className="w-full overflow-x-auto pt-4 pb-1 px-2"
-        >
-          <div className="flex items-end -space-x-4 sm:-space-x-3 mx-auto w-max">
-            {gameState.hands[0].map((card) => {
-              const isDiscardPhase =
-                gameState.phase === 'DISCARDING' && gameState.declarer === 0;
-              const isTrickTurn =
-                gameState.phase === 'TRICK_PLAY' &&
-                activePlayer === 0 &&
-                pausedTrick === null;
-              const isLegal = legalCardIds.has(card.id);
-              const isSelected = selectedDiscards.includes(card.id);
+        <HandFan
+          theme={theme}
+          items={gameState.hands[0].map((card) => {
+            const isDiscardPhase =
+              gameState.phase === 'DISCARDING' && gameState.declarer === 0;
+            const isTrickTurn =
+              gameState.phase === 'TRICK_PLAY' &&
+              activePlayer === 0 &&
+              pausedTrick === null;
+            const isLegal = legalCardIds.has(card.id);
+            const isSelected = selectedDiscards.includes(card.id);
 
-              const dimmed =
-                isTrickTurn && settings.highlightLegalCards && !isLegal;
-              const highlighted =
-                isTrickTurn && settings.highlightLegalCards && isLegal;
-
-              return (
-                <CardButton
-                  key={card.id}
-                  card={card}
-                  theme={theme}
-                  size="md"
-                  selected={isSelected}
-                  dimmed={dimmed}
-                  highlighted={highlighted}
-                  playableState={isTrickTurn ? (isLegal ? 'true' : 'false') : 'idle'}
-                  onClick={
-                    isDiscardPhase || isTrickTurn
-                      ? () => handleHumanCardClick(card)
-                      : undefined
-                  }
-                />
-              );
-            })}
-          </div>
-        </div>
+            return {
+              key: card.id,
+              card,
+              selected: isSelected,
+              dimmed: isTrickTurn && settings.highlightLegalCards && !isLegal,
+              highlighted: isTrickTurn && settings.highlightLegalCards && isLegal,
+              playableState: isTrickTurn ? (isLegal ? 'true' : 'false') : 'idle',
+              onClick:
+                isDiscardPhase || isTrickTurn
+                  ? () => handleHumanCardClick(card)
+                  : undefined,
+            };
+          })}
+        />
       </footer>
 
       {showScoreSheet && (

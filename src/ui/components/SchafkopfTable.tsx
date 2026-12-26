@@ -23,6 +23,7 @@ import type { AppSettings } from '../../storage/localStore';
 import type { CardTheme } from '../../themes/types';
 import { getThrowStyle } from '../utils/throwAnimation';
 import { CardButton } from './CardButton';
+import { HandFan } from './HandFan';
 
 const PLAYERS: readonly [string, string, string, string] = ['Du', 'Anna', 'Bernd', 'Clara'];
 
@@ -486,27 +487,22 @@ export function SchafkopfTable({
           )}
         </div>
 
-        <div className="w-full overflow-x-auto pt-3 pb-1 px-2">
-          <div className="flex items-end -space-x-4 sm:-space-x-3 mx-auto w-max">
-            {state.hands[0].map((card) => {
-              const isTurn =
-                state.phase === 'TRICK_PLAY' && activePlayer === 0 && pausedTrick === null;
-              const isLegal = legalIds.has(card.id);
-              return (
-                <CardButton
-                  key={card.id}
-                  card={card}
-                  theme={theme}
-                  size="md"
-                  dimmed={isTurn && settings.highlightLegalCards && !isLegal}
-                  highlighted={isTurn && settings.highlightLegalCards && isLegal}
-                  playableState={isTurn ? (isLegal ? 'true' : 'false') : 'idle'}
-                  onClick={isTurn ? () => handleCardClick(card) : undefined}
-                />
-              );
-            })}
-          </div>
-        </div>
+        <HandFan
+          theme={theme}
+          items={state.hands[0].map((card) => {
+            const isTurn =
+              state.phase === 'TRICK_PLAY' && activePlayer === 0 && pausedTrick === null;
+            const isLegal = legalIds.has(card.id);
+            return {
+              key: card.id,
+              card,
+              dimmed: isTurn && settings.highlightLegalCards && !isLegal,
+              highlighted: isTurn && settings.highlightLegalCards && isLegal,
+              playableState: isTurn ? (isLegal ? 'true' : 'false') : 'idle',
+              onClick: isTurn ? () => handleCardClick(card) : undefined,
+            };
+          })}
+        />
       </footer>
     </div>
   );
