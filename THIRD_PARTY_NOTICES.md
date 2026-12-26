@@ -6,6 +6,7 @@
 - **React & ReactDOM** — MIT License (Meta Platforms, Inc.)
 - **@capacitor/core** — MIT License (Ionic / OutSystems)
 - **skaat-deck** (`nikku/skaat-deck`) — MIT License; bindet das Französische SVG-Kartenblatt ein (basierend auf `English_pattern_playing_cards_deck.svg`, Wikimedia Commons, Public Domain).
+- **trystero** — MIT License; Peer-to-Peer WebRTC-Verbindungsaufbau für den optionalen Online-Mehrspielermodus (wird im Offline-Einzelspiel nicht geladen).
 
 ## Build-, Styling- & Test-Werkzeuge
 - **TypeScript** — Apache-2.0 License (Microsoft)
