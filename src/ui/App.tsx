@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { AI_DIFFICULTY_LABELS, buildAIView, verifyClaimRest } from '../ai';
 import { getSeatRole, SEAT_ROLE_NAMES } from '../engine/deck';
 import { getLegalCards } from '../engine/rules';
@@ -25,6 +25,59 @@ import { SettingsModal } from './components/SettingsModal';
 import { useAIWorker } from './hooks/useAIWorker';
 
 const PLAYER_NAMES: readonly [string, string, string] = ['Du', 'Anna', 'Bernd'];
+
+function stableJitter(key: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return ((h >>> 0) % 1000) / 500 - 1;
+}
+
+function getThrowStyle(
+  player: PlayerIndex,
+  cardId: string,
+  trickIndex: number,
+  playOrder: number,
+): CSSProperties {
+  const jX = stableJitter(`${cardId}-${trickIndex}-x`);
+  const jY = stableJitter(`${cardId}-${trickIndex}-y`);
+  const jR = stableJitter(`${cardId}-${trickIndex}-r`);
+
+  let fromX = 0;
+  let fromY = 170;
+  let fromRot = jR * 22;
+  let toX = jX * 14;
+  let toY = 22 + jY * 9;
+  let toRot = jR * 9;
+
+  if (player === 1) {
+    fromX = -210;
+    fromY = -130;
+    fromRot = -30 + jR * 14;
+    toX = -38 + jX * 12;
+    toY = -14 + jY * 10;
+    toRot = -9 + jR * 8;
+  } else if (player === 2) {
+    fromX = 210;
+    fromY = -130;
+    fromRot = 30 + jR * 14;
+    toX = 38 + jX * 12;
+    toY = -14 + jY * 10;
+    toRot = 9 + jR * 8;
+  }
+
+  return {
+    '--from-x': `${fromX}px`,
+    '--from-y': `${fromY}px`,
+    '--from-rot': `${fromRot.toFixed(1)}deg`,
+    '--to-x': `${toX.toFixed(1)}px`,
+    '--to-y': `${toY.toFixed(1)}px`,
+    '--to-rot': `${toRot.toFixed(1)}deg`,
+    zIndex: 10 + playOrder * 5,
+  } as CSSProperties;
+}
 
 function getInitialSeed(): number {
   try {
@@ -591,28 +644,30 @@ export function App() {
         {gameState.phase === 'TRICK_PLAY' && displayedTrick && (
           <div
             data-testid="trick-area"
-            className="flex flex-col items-center justify-center gap-3"
+            className="flex flex-col items-center justify-center gap-2 w-full"
           >
-            <div className="flex items-center justify-center gap-4 sm:gap-7 min-h-[120px] sm:min-h-[150px]">
+            <div className="relative w-64 h-44 sm:w-80 sm:h-52 flex items-center justify-center">
               {displayedTrick.plays.length === 0 ? (
-                <div className="text-xs sm:text-sm text-emerald-200/70 border border-dashed border-emerald-400/30 rounded-2xl px-6 py-8">
+                <div className="text-xs sm:text-sm text-emerald-200/70 border border-dashed border-emerald-400/30 rounded-2xl px-6 py-8 text-center">
                   {activePlayer === 0
                     ? 'Du spielst aus — wähle eine Karte!'
                     : `${PLAYER_NAMES[activePlayer!]} spielt aus …`}
                 </div>
               ) : (
-                displayedTrick.plays.map((play) => (
+                displayedTrick.plays.map((play, idx) => (
                   <div
-                    key={play.card.id}
-                    className="flex flex-col items-center gap-1 animate-fade-in"
+                    key={`${displayedTrick.index}-${play.card.id}`}
+                    data-testid={`thrown-card-${play.player}`}
+                    style={getThrowStyle(play.player, play.card.id, displayedTrick.index, idx)}
+                    className="card-thrown flex flex-col items-center gap-1"
                   >
                     <CardButton card={play.card} theme={theme} size="md" />
                     <span
                       className={[
-                        'text-[11px] font-semibold px-2 py-0.5 rounded-full',
+                        'text-[10px] sm:text-[11px] font-semibold px-2 py-0.5 rounded-full shadow-md',
                         displayedTrick.winner === play.player
-                          ? 'bg-amber-500 text-stone-950'
-                          : 'bg-stone-950/70 text-stone-300',
+                          ? 'bg-amber-500 text-stone-950 ring-2 ring-amber-200/80'
+                          : 'bg-stone-950/85 text-stone-200 border border-white/10',
                       ].join(' ')}
                     >
                       {PLAYER_NAMES[play.player]}
@@ -622,7 +677,7 @@ export function App() {
               )}
             </div>
             {pausedTrick && pausedTrick.winner !== undefined && (
-              <div className="text-xs font-semibold text-amber-300 bg-stone-950/75 px-3 py-1 rounded-full">
+              <div className="text-xs font-semibold text-amber-300 bg-stone-950/75 px-3 py-1 rounded-full z-30">
                 Stich geht an {PLAYER_NAMES[pausedTrick.winner]} ({pausedTrick.points} Augen)
               </div>
             )}
