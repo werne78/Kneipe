@@ -3,10 +3,19 @@ import { AI_DIFFICULTY_LABELS, buildAIView, verifyClaimRest } from '../../ai';
 import { getSeatRole, SEAT_ROLE_NAMES } from '../../engine/deck';
 import { getLegalCards } from '../../engine/rules';
 import { createInitialGameState, dispatchAction, getActivePlayer } from '../../engine/stateMachine';
-import type { Card, CardId, Declaration, GameState, PlayerIndex, Trick } from '../../engine/types';
+import type {
+  Card,
+  CardId,
+  Declaration,
+  GameAction,
+  GameState,
+  PlayerIndex,
+  Trick,
+} from '../../engine/types';
 import { explainIllegalMove } from '../../explain/illegalMove';
 import { formatDeclarationName } from '../../explain/scoringBreakdown';
 import type { IllegalMoveExplanation } from '../../explain/types';
+import type { OnlineRoomController } from '../../net/useOnlineRoom';
 import {
   loadScoreSheet,
   saveScoreSheet,
@@ -23,7 +32,7 @@ import { HandFan } from './HandFan';
 import { ScoreSheetModal } from './ScoreSheetModal';
 import { ScoringModal } from './ScoringModal';
 
-const PLAYER_NAMES: readonly [string, string, string] = ['Du', 'Anna', 'Bernd'];
+const DEFAULT_NAMES: readonly [string, string, string] = ['Du', 'Anna', 'Bernd'];
 
 function getInitialSeed(): number {
   try {
@@ -40,24 +49,45 @@ function getInitialSeed(): number {
 interface SkatTableProps {
   theme: CardTheme;
   settings: AppSettings;
+  onlineRoom?: OnlineRoomController;
   onBackToHome: () => void;
   onOpenRules: () => void;
+  onOpenOnlineLobby?: () => void;
   onOpenSettings: () => void;
 }
 
 export function SkatTable({
   theme,
   settings,
+  onlineRoom,
   onBackToHome,
   onOpenRules,
+  onOpenOnlineLobby,
   onOpenSettings,
 }: SkatTableProps) {
   const { requestAction } = useAIWorker();
 
+  const session = onlineRoom?.session?.game === 'skat' ? onlineRoom.session : null;
+  const isOnline = session !== null;
+  const isHost = !isOnline || session.role === 'host';
+  const mySeat = (isOnline ? session.mySeat : 0) as PlayerIndex;
+
+  const playerNames: readonly [string, string, string] = useMemo(() => {
+    if (!session || session.seats.length < 3) return DEFAULT_NAMES;
+    return [
+      session.seats[0]?.name ?? DEFAULT_NAMES[0],
+      session.seats[1]?.name ?? DEFAULT_NAMES[1],
+      session.seats[2]?.name ?? DEFAULT_NAMES[2],
+    ];
+  }, [session]);
+
   const [scores, setScores] = useState<ScoreSheetEntry[]>(() => loadScoreSheet());
-  const [gameState, setGameState] = useState<GameState>(() =>
-    createInitialGameState(0, getInitialSeed()),
-  );
+  const [gameState, setGameState] = useState<GameState>(() => {
+    if (session?.snapshot) {
+      return session.snapshot as GameState;
+    }
+    return createInitialGameState(0, getInitialSeed());
+  });
 
   const [selectedDiscards, setSelectedDiscards] = useState<CardId[]>([]);
   const [explanation, setExplanation] = useState<IllegalMoveExplanation | null>(null);
@@ -71,6 +101,72 @@ export function SkatTable({
 
   const activePlayer = getActivePlayer(gameState);
 
+  // Wenn Host gerade online startet und noch kein Snapshot existiert -> initial publizieren
+  useEffect(() => {
+    if (isOnline && isHost && onlineRoom && session && !session.snapshot) {
+      onlineRoom.hostPublishState(gameState);
+    }
+  }, [isOnline, isHost, onlineRoom, session, gameState]);
+
+  // Host empfängt Züge von Gästen; Gast empfängt gefilterten State vom Host
+  useEffect(() => {
+    if (!isOnline || !onlineRoom) return;
+
+    if (isHost) {
+      onlineRoom.onRemoteAction((rawAction, fromSeat) => {
+        const action = rawAction as GameAction;
+        if ('player' in action && action.player !== fromSeat) return;
+        setGameState((curr) => {
+          try {
+            const next = dispatchAction(curr, action);
+            if (next.completedTricks.length > curr.completedTricks.length) {
+              setPausedTrick(next.completedTricks[next.completedTricks.length - 1]);
+            }
+            onlineRoom.hostPublishState(next);
+            return next;
+          } catch {
+            return curr;
+          }
+        });
+      });
+    } else {
+      onlineRoom.onStateSync((rawState) => {
+        const next = rawState as GameState;
+        setGameState((curr) => {
+          if (next.completedTricks.length > curr.completedTricks.length) {
+            setPausedTrick(next.completedTricks[next.completedTricks.length - 1]);
+          }
+          return next;
+        });
+      });
+    }
+  }, [isOnline, isHost, onlineRoom]);
+
+  const submitAction = useCallback(
+    (action: GameAction) => {
+      setExplanation(null);
+      setInfoBanner(null);
+
+      if (isOnline && !isHost && onlineRoom) {
+        onlineRoom.guestSendAction(action);
+        return;
+      }
+
+      setGameState((curr) => {
+        const next = dispatchAction(curr, action);
+        if (next.completedTricks.length > curr.completedTricks.length) {
+          setPausedTrick(next.completedTricks[next.completedTricks.length - 1]);
+        }
+        if (isOnline && isHost && onlineRoom) {
+          onlineRoom.hostPublishState(next);
+        }
+        return next;
+      });
+    },
+    [isOnline, isHost, onlineRoom],
+  );
+
+  // Lokale Skatliste aktualisieren
   useEffect(() => {
     if (
       (gameState.phase === 'SCORING' || gameState.phase === 'PASSED_OUT') &&
@@ -101,7 +197,7 @@ export function SkatTable({
           entry = {
             roundNumber: prev.length + 1,
             declarer: res.declarer,
-            gameLabel: `${PLAYER_NAMES[res.declarer]}: ${formatDeclarationName(res.declaration)}`,
+            gameLabel: `${playerNames[res.declarer]}: ${formatDeclarationName(res.declaration)}`,
             bidValue: res.bidValue,
             pointsDelta: res.finalScore,
             won: res.won,
@@ -113,20 +209,7 @@ export function SkatTable({
         return updated;
       });
     }
-  }, [gameState]);
-
-  const applyAndCheckTrickPause = useCallback(
-    (nextState: GameState, prevCompletedCount: number) => {
-      setExplanation(null);
-      setInfoBanner(null);
-      if (nextState.completedTricks.length > prevCompletedCount) {
-        const justFinished = nextState.completedTricks[nextState.completedTricks.length - 1];
-        setPausedTrick(justFinished);
-      }
-      setGameState(nextState);
-    },
-    [],
-  );
+  }, [gameState, playerNames]);
 
   useEffect(() => {
     if (!pausedTrick) return;
@@ -140,9 +223,17 @@ export function SkatTable({
     return () => window.clearTimeout(timer);
   }, [pausedTrick, settings.aiDelayMs, gameState.phase]);
 
+  // KI-Züge (offline für 1 & 2; online nur beim Host für Plätze mit isAI === true)
   useEffect(() => {
     if (pausedTrick) return;
-    if (activePlayer === null || activePlayer === 0) return;
+    if (activePlayer === null) return;
+    if (!isHost) return;
+
+    const isAISeat = isOnline
+      ? Boolean(session?.seats[activePlayer]?.isAI)
+      : activePlayer !== 0;
+
+    if (!isAISeat) return;
     if (aiBusyRef.current) return;
 
     aiBusyRef.current = true;
@@ -162,6 +253,9 @@ export function SkatTable({
             if (next.completedTricks.length > curr.completedTricks.length) {
               setPausedTrick(next.completedTricks[next.completedTricks.length - 1]);
             }
+            if (isOnline && onlineRoom) {
+              onlineRoom.hostPublishState(next);
+            }
             return next;
           });
         })
@@ -178,29 +272,29 @@ export function SkatTable({
       window.clearTimeout(timer);
       aiBusyRef.current = false;
     };
-  }, [activePlayer, gameState, pausedTrick, requestAction, settings]);
+  }, [activePlayer, gameState, pausedTrick, requestAction, settings, isHost, isOnline, session, onlineRoom]);
 
   const legalCardIds = useMemo(() => {
     if (
       gameState.phase !== 'TRICK_PLAY' ||
-      activePlayer !== 0 ||
+      activePlayer !== mySeat ||
       pausedTrick !== null ||
       !gameState.declaration
     ) {
       return new Set<CardId>();
     }
     const legal = getLegalCards(
-      gameState.hands[0],
+      gameState.hands[mySeat],
       gameState.currentTrick,
       gameState.declaration.gameType,
     );
     return new Set(legal.map((c) => c.id));
-  }, [gameState, activePlayer, pausedTrick]);
+  }, [gameState, activePlayer, mySeat, pausedTrick]);
 
   const handleHumanCardClick = (card: Card) => {
     if (pausedTrick) return;
 
-    if (gameState.phase === 'DISCARDING' && gameState.declarer === 0) {
+    if (gameState.phase === 'DISCARDING' && gameState.declarer === mySeat) {
       setSelectedDiscards((prev) => {
         if (prev.includes(card.id)) {
           return prev.filter((id) => id !== card.id);
@@ -213,10 +307,10 @@ export function SkatTable({
       return;
     }
 
-    if (gameState.phase === 'TRICK_PLAY' && activePlayer === 0 && gameState.declaration) {
+    if (gameState.phase === 'TRICK_PLAY' && activePlayer === mySeat && gameState.declaration) {
       const exp = explainIllegalMove(
         card,
-        gameState.hands[0],
+        gameState.hands[mySeat],
         gameState.currentTrick,
         gameState.declaration.gameType,
       );
@@ -225,58 +319,62 @@ export function SkatTable({
         return;
       }
 
-      const next = dispatchAction(gameState, {
+      submitAction({
         type: 'PLAY_CARD',
-        player: 0,
+        player: mySeat,
         cardId: card.id,
       });
-      applyAndCheckTrickPause(next, gameState.completedTricks.length);
     }
   };
 
   const handleConfirmDiscard = () => {
     if (selectedDiscards.length !== 2) return;
-    const next = dispatchAction(gameState, {
+    submitAction({
       type: 'DISCARD',
-      player: 0,
+      player: mySeat,
       cards: [selectedDiscards[0], selectedDiscards[1]],
     });
     setSelectedDiscards([]);
-    setGameState(next);
   };
 
   const handleDeclare = (declaration: Declaration) => {
-    const next = dispatchAction(gameState, {
+    submitAction({
       type: 'DECLARE',
-      player: 0,
+      player: mySeat,
       declaration,
     });
-    setGameState(next);
   };
 
   const handleClaimRest = () => {
+    if (isOnline && !isHost) {
+      setInfoBanner('„Rest gehört mir" wird im Online-Modus vom Gastgeber geprüft.');
+      return;
+    }
     const check = verifyClaimRest(gameState);
     if (!check.allowed) {
       setInfoBanner(check.reason);
       return;
     }
-    const next = dispatchAction(gameState, { type: 'CLAIM_REST', player: 0 });
-    setGameState(next);
+    submitAction({ type: 'CLAIM_REST', player: mySeat });
   };
 
   const handleConcede = () => {
-    const next = dispatchAction(gameState, { type: 'CONCEDE', player: 0 });
-    setGameState(next);
+    submitAction({ type: 'CONCEDE', player: mySeat });
   };
 
   const handleNextRound = () => {
+    if (isOnline && !isHost) return;
     const nextDealer = ((gameState.dealer + 1) % 3) as PlayerIndex;
+    const fresh = createInitialGameState(nextDealer, Date.now());
     setSelectedDiscards([]);
     setExplanation(null);
     setInfoBanner(null);
     setPausedTrick(null);
     setShowLastTrick(false);
-    setGameState(createInitialGameState(nextDealer, Date.now()));
+    setGameState(fresh);
+    if (isOnline && onlineRoom) {
+      onlineRoom.hostPublishState(fresh);
+    }
   };
 
   const displayedTrick = pausedTrick ?? gameState.currentTrick;
@@ -293,9 +391,15 @@ export function SkatTable({
   const totals = scores.length > 0 ? scores[scores.length - 1].totals : [0, 0, 0];
 
   const knownDeclarerCards =
-    gameState.declarer === 0
-      ? [...gameState.hands[0], ...(gameState.pickedUpSkat ? gameState.skat : [])]
+    gameState.declarer === mySeat
+      ? [...gameState.hands[mySeat], ...(gameState.pickedUpSkat ? gameState.skat : [])]
       : [];
+
+  // Gegner relativ zu mySeat (links = mySeat + 1, rechts = mySeat + 2)
+  const opponentSeats: readonly [PlayerIndex, PlayerIndex] = [
+    ((mySeat + 1) % 3) as PlayerIndex,
+    ((mySeat + 2) % 3) as PlayerIndex,
+  ];
 
   return (
     <div className="h-dvh w-full felt-table wood-rim flex flex-col justify-between overflow-hidden text-stone-100">
@@ -312,6 +416,21 @@ export function SkatTable({
           <span className="font-black text-amber-400 tracking-tight text-sm sm:text-base">
             Skat
           </span>
+          {isOnline && session && (
+            <button
+              type="button"
+              data-testid="btn-room-badge"
+              onClick={onOpenOnlineLobby}
+              className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-bold border cursor-pointer ${
+                onlineRoom?.health === 'connected'
+                  ? 'bg-emerald-950/80 text-emerald-300 border-emerald-500/40'
+                  : 'bg-amber-950/80 text-amber-300 border-amber-500/40 animate-pulse'
+              }`}
+              title="Online-Tische & Verbindungsstatus"
+            >
+              {onlineRoom?.health === 'connected' ? '●' : '◌'} {session.roomCode}
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
@@ -325,7 +444,7 @@ export function SkatTable({
               Letzter Stich
             </button>
           )}
-          {gameState.phase === 'TRICK_PLAY' && gameState.declarer === 0 && !pausedTrick && (
+          {gameState.phase === 'TRICK_PLAY' && gameState.declarer === mySeat && !pausedTrick && (
             <>
               <button
                 type="button"
@@ -351,7 +470,7 @@ export function SkatTable({
             onClick={() => setShowScoreSheet(true)}
             className="px-2 py-1 rounded-lg bg-stone-800/90 hover:bg-stone-700 text-[11px] sm:text-xs font-medium border border-white/10 cursor-pointer"
           >
-            Liste ({totals[0]})
+            Liste ({totals[mySeat]})
           </button>
           <button
             type="button"
@@ -386,7 +505,7 @@ export function SkatTable({
           </span>
           {gameState.declarer !== null && (
             <span className="text-stone-300">
-              Alleinspieler: <strong className="text-white">{PLAYER_NAMES[gameState.declarer]}</strong>
+              Alleinspieler: <strong className="text-white">{playerNames[gameState.declarer]}</strong>
             </span>
           )}
           <span className="text-stone-400">
@@ -401,10 +520,11 @@ export function SkatTable({
       )}
 
       <div className="flex items-start justify-between px-3 sm:px-6 pt-2 gap-2">
-        {([1, 2] as const).map((p) => {
+        {opponentSeats.map((p) => {
           const isTurn = activePlayer === p && !pausedTrick;
           const isDeclarer = gameState.declarer === p;
           const role = SEAT_ROLE_NAMES[getSeatRole(p, gameState.dealer)];
+          const seatInfo = session?.seats[p];
           const diff =
             p === 1 ? settings.leftAIDifficulty : settings.rightAIDifficulty;
 
@@ -422,7 +542,7 @@ export function SkatTable({
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
                   <span className="font-bold text-xs sm:text-sm truncate">
-                    {PLAYER_NAMES[p]}
+                    {playerNames[p]}
                   </span>
                   {isDeclarer && (
                     <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500 text-stone-950 font-bold">
@@ -434,7 +554,13 @@ export function SkatTable({
                   <span>{role}</span>
                   <span>·</span>
                   <span>{gameState.hands[p].length} K.</span>
-                  <span className="hidden sm:inline">· {AI_DIFFICULTY_LABELS[diff]}</span>
+                  {!isOnline ? (
+                    <span className="hidden sm:inline">· {AI_DIFFICULTY_LABELS[diff]}</span>
+                  ) : seatInfo && !seatInfo.isAI ? (
+                    <span className={seatInfo.connected ? 'text-emerald-400' : 'text-amber-400'}>
+                      · {seatInfo.connected ? 'Online' : 'Reconnect …'}
+                    </span>
+                  ) : null}
                 </div>
               </div>
             </div>
@@ -498,7 +624,7 @@ export function SkatTable({
               <span>
                 Letzter Stich — Gewinner:{' '}
                 <strong className="text-amber-300">
-                  {PLAYER_NAMES[lastCompletedTrick.winner!]}
+                  {playerNames[lastCompletedTrick.winner!]}
                 </strong>{' '}
                 ({lastCompletedTrick.points} Augen)
               </span>
@@ -514,7 +640,7 @@ export function SkatTable({
               {lastCompletedTrick.plays.map((p) => (
                 <div key={p.card.id} className="flex flex-col items-center gap-1">
                   <CardButton card={p.card} theme={theme} size="sm" />
-                  <span className="text-[10px] text-stone-400">{PLAYER_NAMES[p.player]}</span>
+                  <span className="text-[10px] text-stone-400">{playerNames[p.player]}</span>
                 </div>
               ))}
             </div>
@@ -525,21 +651,15 @@ export function SkatTable({
           <BiddingPanel
             bidding={gameState.bidding}
             dealer={gameState.dealer}
-            playerNames={PLAYER_NAMES}
-            isHumanTurn={activePlayer === 0}
-            onBid={(val) =>
-              setGameState((s) => dispatchAction(s, { type: 'BID', player: 0, value: val }))
-            }
-            onHold={() =>
-              setGameState((s) => dispatchAction(s, { type: 'HOLD', player: 0 }))
-            }
-            onPass={() =>
-              setGameState((s) => dispatchAction(s, { type: 'PASS', player: 0 }))
-            }
+            playerNames={playerNames}
+            isHumanTurn={activePlayer === mySeat}
+            onBid={(val) => submitAction({ type: 'BID', player: mySeat, value: val })}
+            onHold={() => submitAction({ type: 'HOLD', player: mySeat })}
+            onPass={() => submitAction({ type: 'PASS', player: mySeat })}
           />
         )}
 
-        {gameState.phase === 'SKAT_DECISION' && gameState.declarer === 0 && (
+        {gameState.phase === 'SKAT_DECISION' && gameState.declarer === mySeat && (
           <div
             data-testid="skat-decision-panel"
             className="w-full max-w-md rounded-2xl bg-stone-950/88 border border-amber-500/40 p-5 shadow-2xl text-center"
@@ -558,9 +678,7 @@ export function SkatTable({
               <button
                 type="button"
                 data-testid="btn-pickup-skat"
-                onClick={() =>
-                  setGameState((s) => dispatchAction(s, { type: 'PICK_UP_SKAT', player: 0 }))
-                }
+                onClick={() => submitAction({ type: 'PICK_UP_SKAT', player: mySeat })}
                 className="flex-1 py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold text-sm cursor-pointer transition"
               >
                 Skat aufnehmen
@@ -568,9 +686,7 @@ export function SkatTable({
               <button
                 type="button"
                 data-testid="btn-play-hand"
-                onClick={() =>
-                  setGameState((s) => dispatchAction(s, { type: 'PLAY_HAND', player: 0 }))
-                }
+                onClick={() => submitAction({ type: 'PLAY_HAND', player: mySeat })}
                 className="flex-1 py-2.5 px-4 rounded-xl bg-stone-700 hover:bg-stone-600 text-stone-100 font-semibold text-sm cursor-pointer transition"
               >
                 Hand spielen
@@ -579,7 +695,7 @@ export function SkatTable({
           </div>
         )}
 
-        {gameState.phase === 'DISCARDING' && gameState.declarer === 0 && (
+        {gameState.phase === 'DISCARDING' && gameState.declarer === mySeat && (
           <div
             data-testid="discard-panel"
             className="w-full max-w-md rounded-2xl bg-stone-950/88 border border-amber-500/40 p-4 shadow-2xl text-center"
@@ -602,7 +718,7 @@ export function SkatTable({
           </div>
         )}
 
-        {gameState.phase === 'DECLARATION' && gameState.declarer === 0 && (
+        {gameState.phase === 'DECLARATION' && gameState.declarer === mySeat && (
           <DeclarationModal
             knownDeclarerCards={knownDeclarerCards}
             bidValue={gameState.bidValue}
@@ -615,10 +731,10 @@ export function SkatTable({
         {(gameState.phase === 'SKAT_DECISION' ||
           gameState.phase === 'DISCARDING' ||
           gameState.phase === 'DECLARATION') &&
-          gameState.declarer !== 0 &&
+          gameState.declarer !== mySeat &&
           gameState.declarer !== null && (
             <div className="px-5 py-3 rounded-xl bg-stone-950/80 border border-white/10 text-sm text-amber-200 animate-pulse">
-              {PLAYER_NAMES[gameState.declarer]} schaut in den Skat und wählt das Spiel …
+              {playerNames[gameState.declarer]} schaut in den Skat und wählt das Spiel …
             </div>
           )}
 
@@ -630,36 +746,39 @@ export function SkatTable({
             <div className="relative w-64 h-44 sm:w-80 sm:h-52 flex items-center justify-center">
               {displayedTrick.plays.length === 0 ? (
                 <div className="text-xs sm:text-sm text-emerald-200/70 border border-dashed border-emerald-400/30 rounded-2xl px-6 py-8 text-center">
-                  {activePlayer === 0
+                  {activePlayer === mySeat
                     ? 'Du spielst aus — wähle eine Karte!'
-                    : `${PLAYER_NAMES[activePlayer!]} spielt aus …`}
+                    : `${playerNames[activePlayer!]} spielt aus …`}
                 </div>
               ) : (
-                displayedTrick.plays.map((play, idx) => (
-                  <div
-                    key={`${displayedTrick.index}-${play.card.id}`}
-                    data-testid={`thrown-card-${play.player}`}
-                    style={getThrowStyle(play.player, 3, play.card.id, displayedTrick.index, idx)}
-                    className="card-thrown flex flex-col items-center gap-1"
-                  >
-                    <CardButton card={play.card} theme={theme} size="md" />
-                    <span
-                      className={[
-                        'text-[10px] sm:text-[11px] font-semibold px-2 py-0.5 rounded-full shadow-md',
-                        displayedTrick.winner === play.player
-                          ? 'bg-amber-500 text-stone-950 ring-2 ring-amber-200/80'
-                          : 'bg-stone-950/85 text-stone-200 border border-white/10',
-                      ].join(' ')}
+                displayedTrick.plays.map((play, idx) => {
+                  const relativePlayer = (play.player - mySeat + 3) % 3;
+                  return (
+                    <div
+                      key={`${displayedTrick.index}-${play.card.id}`}
+                      data-testid={`thrown-card-${play.player}`}
+                      style={getThrowStyle(relativePlayer, 3, play.card.id, displayedTrick.index, idx)}
+                      className="card-thrown flex flex-col items-center gap-1"
                     >
-                      {PLAYER_NAMES[play.player]}
-                    </span>
-                  </div>
-                ))
+                      <CardButton card={play.card} theme={theme} size="md" />
+                      <span
+                        className={[
+                          'text-[10px] sm:text-[11px] font-semibold px-2 py-0.5 rounded-full shadow-md',
+                          displayedTrick.winner === play.player
+                            ? 'bg-amber-500 text-stone-950 ring-2 ring-amber-200/80'
+                            : 'bg-stone-950/85 text-stone-200 border border-white/10',
+                        ].join(' ')}
+                      >
+                        {playerNames[play.player]}
+                      </span>
+                    </div>
+                  );
+                })
               )}
             </div>
             {pausedTrick && pausedTrick.winner !== undefined && (
               <div className="text-xs font-semibold text-amber-300 bg-stone-950/75 px-3 py-1 rounded-full z-30">
-                Stich geht an {PLAYER_NAMES[pausedTrick.winner]} ({pausedTrick.points} Augen)
+                Stich geht an {playerNames[pausedTrick.winner]} ({pausedTrick.points} Augen)
               </div>
             )}
           </div>
@@ -670,7 +789,7 @@ export function SkatTable({
             result={gameState.result}
             passedOut={gameState.phase === 'PASSED_OUT'}
             skat={gameState.skat}
-            playerNames={PLAYER_NAMES}
+            playerNames={playerNames}
             theme={theme}
             onNextRound={handleNextRound}
           />
@@ -680,17 +799,17 @@ export function SkatTable({
       <footer className="w-full px-2 sm:px-4 pb-3 pt-1 bg-gradient-to-t from-black/60 to-transparent">
         <div className="flex items-center justify-between max-w-3xl mx-auto px-2 mb-1.5 text-[11px] text-stone-300">
           <div className="flex items-center gap-2">
-            <span className="font-bold text-white">Du</span>
+            <span className="font-bold text-white">{playerNames[mySeat]}</span>
             <span className="px-1.5 py-0.5 rounded bg-stone-800/80 text-stone-300">
-              {SEAT_ROLE_NAMES[getSeatRole(0, gameState.dealer)]}
+              {SEAT_ROLE_NAMES[getSeatRole(mySeat, gameState.dealer)]}
             </span>
-            {gameState.declarer === 0 && (
+            {gameState.declarer === mySeat && (
               <span className="px-1.5 py-0.5 rounded bg-amber-500 text-stone-950 font-bold">
                 Alleinspieler
               </span>
             )}
           </div>
-          {gameState.phase === 'TRICK_PLAY' && activePlayer === 0 && !pausedTrick && (
+          {gameState.phase === 'TRICK_PLAY' && activePlayer === mySeat && !pausedTrick && (
             <span className="text-amber-300 font-semibold animate-pulse">
               Du bist am Zug
             </span>
@@ -699,12 +818,12 @@ export function SkatTable({
 
         <HandFan
           theme={theme}
-          items={gameState.hands[0].map((card) => {
+          items={gameState.hands[mySeat].map((card) => {
             const isDiscardPhase =
-              gameState.phase === 'DISCARDING' && gameState.declarer === 0;
+              gameState.phase === 'DISCARDING' && gameState.declarer === mySeat;
             const isTrickTurn =
               gameState.phase === 'TRICK_PLAY' &&
-              activePlayer === 0 &&
+              activePlayer === mySeat &&
               pausedTrick === null;
             const isLegal = legalCardIds.has(card.id);
             const isSelected = selectedDiscards.includes(card.id);
@@ -728,7 +847,7 @@ export function SkatTable({
       {showScoreSheet && (
         <ScoreSheetModal
           entries={scores}
-          playerNames={PLAYER_NAMES}
+          playerNames={playerNames}
           onClose={() => setShowScoreSheet(false)}
           onReset={() => {
             setScores([]);

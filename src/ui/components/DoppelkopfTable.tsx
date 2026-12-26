@@ -8,21 +8,24 @@ import {
   getActiveDokoPlayer,
 } from '../../games/doppelkopf/engine';
 import { explainDokoIllegalMove, getDokoLegalCards } from '../../games/doppelkopf/rules';
-import type { DokoCard, DokoState, DokoTrick } from '../../games/doppelkopf/types';
+import type { DokoAction, DokoCard, DokoState, DokoTrick } from '../../games/doppelkopf/types';
 import type { FourPlayerIndex } from '../../games/schafkopf/types';
+import type { OnlineRoomController } from '../../net/useOnlineRoom';
 import type { AppSettings } from '../../storage/localStore';
 import type { CardTheme } from '../../themes/types';
 import { getThrowStyle } from '../utils/throwAnimation';
 import { CardButton } from './CardButton';
 import { HandFan } from './HandFan';
 
-const PLAYERS: readonly [string, string, string, string] = ['Du', 'Anna', 'Bernd', 'Clara'];
+const DEFAULT_PLAYERS: readonly [string, string, string, string] = ['Du', 'Anna', 'Bernd', 'Clara'];
 
 interface DoppelkopfTableProps {
   theme: CardTheme;
   settings: AppSettings;
+  onlineRoom?: OnlineRoomController;
   onBackToHome: () => void;
   onOpenRules: () => void;
+  onOpenOnlineLobby?: () => void;
   onOpenSettings: () => void;
 }
 
@@ -37,12 +40,29 @@ function toDisplayCard(c: DokoCard): Card {
 export function DoppelkopfTable({
   theme,
   settings,
+  onlineRoom,
   onBackToHome,
   onOpenRules,
+  onOpenOnlineLobby,
   onOpenSettings,
 }: DoppelkopfTableProps) {
+  const session = onlineRoom?.session?.game === 'doppelkopf' ? onlineRoom.session : null;
+  const isOnline = session !== null;
+  const isHost = !isOnline || session.role === 'host';
+  const mySeat = (isOnline ? session.mySeat : 0) as FourPlayerIndex;
+
+  const players: readonly [string, string, string, string] = useMemo(() => {
+    if (!session || session.seats.length < 4) return DEFAULT_PLAYERS;
+    return [
+      session.seats[0]?.name ?? DEFAULT_PLAYERS[0],
+      session.seats[1]?.name ?? DEFAULT_PLAYERS[1],
+      session.seats[2]?.name ?? DEFAULT_PLAYERS[2],
+      session.seats[3]?.name ?? DEFAULT_PLAYERS[3],
+    ];
+  }, [session]);
+
   const [state, setState] = useState<DokoState>(() =>
-    createInitialDokoState(0, Date.now()),
+    session?.snapshot ? (session.snapshot as DokoState) : createInitialDokoState(0, Date.now()),
   );
   const [totals, setTotals] = useState<[number, number, number, number]>([0, 0, 0, 0]);
   const [pausedTrick, setPausedTrick] = useState<DokoTrick | null>(null);
@@ -54,8 +74,67 @@ export function DoppelkopfTable({
   const [recordedSeed, setRecordedSeed] = useState<number | null>(null);
 
   const activePlayer = getActiveDokoPlayer(state);
-  const ownTeam = state.rePlayers.includes(0) ? 're' : 'kontra';
-  const announceable = canAnnounceTeam(state, 0);
+  const ownTeam = state.rePlayers.includes(mySeat) ? 're' : 'kontra';
+  const announceable = canAnnounceTeam(state, mySeat);
+
+  useEffect(() => {
+    if (isOnline && isHost && onlineRoom && session && !session.snapshot) {
+      onlineRoom.hostPublishState(state);
+    }
+  }, [isOnline, isHost, onlineRoom, session, state]);
+
+  useEffect(() => {
+    if (!isOnline || !onlineRoom) return;
+    if (isHost) {
+      onlineRoom.onRemoteAction((rawAction, fromSeat) => {
+        const action = rawAction as DokoAction;
+        if (action.player !== fromSeat) return;
+        setState((curr) => {
+          try {
+            const next = dispatchDokoAction(curr, action);
+            if (next.completedTricks.length > curr.completedTricks.length) {
+              setPausedTrick(next.completedTricks[next.completedTricks.length - 1]);
+            }
+            onlineRoom.hostPublishState(next);
+            return next;
+          } catch {
+            return curr;
+          }
+        });
+      });
+    } else {
+      onlineRoom.onStateSync((rawState) => {
+        const next = rawState as DokoState;
+        setState((curr) => {
+          if (next.completedTricks.length > curr.completedTricks.length) {
+            setPausedTrick(next.completedTricks[next.completedTricks.length - 1]);
+          }
+          return next;
+        });
+      });
+    }
+  }, [isOnline, isHost, onlineRoom]);
+
+  const submitAction = useCallback(
+    (action: DokoAction) => {
+      setExplanation(null);
+      if (isOnline && !isHost && onlineRoom) {
+        onlineRoom.guestSendAction(action);
+        return;
+      }
+      setState((curr) => {
+        const next = dispatchDokoAction(curr, action);
+        if (next.completedTricks.length > curr.completedTricks.length) {
+          setPausedTrick(next.completedTricks[next.completedTricks.length - 1]);
+        }
+        if (isOnline && isHost && onlineRoom) {
+          onlineRoom.hostPublishState(next);
+        }
+        return next;
+      });
+    },
+    [isOnline, isHost, onlineRoom],
+  );
 
   useEffect(() => {
     if (state.phase === 'SCORING' && state.result && recordedSeed !== state.seed) {
@@ -77,13 +156,18 @@ export function DoppelkopfTable({
 
   useEffect(() => {
     if (pausedTrick) return;
-    if (activePlayer === null || activePlayer === 0) return;
+    if (activePlayer === null || !isHost) return;
+
+    const isAISeat = isOnline
+      ? Boolean(session?.seats[activePlayer]?.isAI)
+      : activePlayer !== 0;
+    if (!isAISeat) return;
 
     const diff = activePlayer === 1 ? settings.leftAIDifficulty : settings.rightAIDifficulty;
     const timer = window.setTimeout(() => {
       setState((curr) => {
         const act = getActiveDokoPlayer(curr);
-        if (act === null || act === 0) return curr;
+        if (act === null) return curr;
         const action = decideDokoAIAction(
           curr,
           act,
@@ -94,51 +178,69 @@ export function DoppelkopfTable({
         if (next.completedTricks.length > curr.completedTricks.length) {
           setPausedTrick(next.completedTricks[next.completedTricks.length - 1]);
         }
+        if (isOnline && onlineRoom) {
+          onlineRoom.hostPublishState(next);
+        }
         return next;
       });
     }, settings.aiDelayMs);
 
     return () => window.clearTimeout(timer);
-  }, [activePlayer, pausedTrick, settings.aiDelayMs, settings.leftAIDifficulty, settings.rightAIDifficulty]);
+  }, [
+    activePlayer,
+    pausedTrick,
+    settings.aiDelayMs,
+    settings.leftAIDifficulty,
+    settings.rightAIDifficulty,
+    isHost,
+    isOnline,
+    session,
+    onlineRoom,
+  ]);
 
   const legalIds = useMemo(() => {
-    if (state.phase !== 'TRICK_PLAY' || activePlayer !== 0 || pausedTrick !== null) {
+    if (state.phase !== 'TRICK_PLAY' || activePlayer !== mySeat || pausedTrick !== null) {
       return new Set<string>();
     }
-    const legal = getDokoLegalCards(state.hands[0], state.currentTrick);
+    const legal = getDokoLegalCards(state.hands[mySeat], state.currentTrick);
     return new Set(legal.map((c) => c.id));
-  }, [state, activePlayer, pausedTrick]);
+  }, [state, activePlayer, mySeat, pausedTrick]);
 
   const handleCardClick = useCallback(
     (card: DokoCard) => {
-      if (pausedTrick || state.phase !== 'TRICK_PLAY' || activePlayer !== 0) return;
-      const exp = explainDokoIllegalMove(card, state.hands[0], state.currentTrick);
+      if (pausedTrick || state.phase !== 'TRICK_PLAY' || activePlayer !== mySeat) return;
+      const exp = explainDokoIllegalMove(card, state.hands[mySeat], state.currentTrick);
       if (exp) {
         setExplanation(exp);
         return;
       }
-      setExplanation(null);
-      const next = dispatchDokoAction(state, {
+      submitAction({
         type: 'PLAY_CARD',
-        player: 0,
+        player: mySeat,
         cardId: card.id,
       });
-      if (next.completedTricks.length > state.completedTricks.length) {
-        setPausedTrick(next.completedTricks[next.completedTricks.length - 1]);
-      }
-      setState(next);
     },
-    [pausedTrick, state, activePlayer],
+    [pausedTrick, state, activePlayer, mySeat, submitAction],
   );
 
   const handleNextRound = () => {
+    if (isOnline && !isHost) return;
     const nextDealer = ((state.dealer + 1) % 4) as FourPlayerIndex;
+    const fresh = createInitialDokoState(nextDealer, Date.now());
     setPausedTrick(null);
     setExplanation(null);
-    setState(createInitialDokoState(nextDealer, Date.now()));
+    setState(fresh);
+    if (isOnline && onlineRoom) {
+      onlineRoom.hostPublishState(fresh);
+    }
   };
 
   const displayedTrick = pausedTrick ?? state.currentTrick;
+  const opponentSeats: readonly [FourPlayerIndex, FourPlayerIndex, FourPlayerIndex] = [
+    ((mySeat + 1) % 4) as FourPlayerIndex,
+    ((mySeat + 2) % 4) as FourPlayerIndex,
+    ((mySeat + 3) % 4) as FourPlayerIndex,
+  ];
 
   return (
     <div
@@ -146,7 +248,7 @@ export function DoppelkopfTable({
       className="h-dvh w-full felt-table wood-rim flex flex-col justify-between overflow-hidden text-stone-100"
     >
       <header className="flex items-center justify-between gap-2 px-3 py-2 bg-stone-950/65 border-b border-white/10 z-30">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             data-testid="btn-back-home"
@@ -156,18 +258,19 @@ export function DoppelkopfTable({
             ← Menü
           </button>
           <span className="font-black text-amber-400 text-sm sm:text-base">Doppelkopf</span>
-          <span className="hidden sm:inline text-xs text-stone-400">
-            Stich {Math.min(12, state.completedTricks.length + 1)}/12
-          </span>
-          {state.reAnnounced && (
-            <span className="px-2 py-0.5 rounded-full bg-amber-500 text-stone-950 text-[11px] font-bold">
-              Re!
-            </span>
-          )}
-          {state.kontraAnnounced && (
-            <span className="px-2 py-0.5 rounded-full bg-sky-500 text-stone-950 text-[11px] font-bold">
-              Kontra!
-            </span>
+          {isOnline && session && (
+            <button
+              type="button"
+              data-testid="btn-room-badge"
+              onClick={onOpenOnlineLobby}
+              className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-bold border cursor-pointer ${
+                onlineRoom?.health === 'connected'
+                  ? 'bg-emerald-950/80 text-emerald-300 border-emerald-500/40'
+                  : 'bg-amber-950/80 text-amber-300 border-amber-500/40 animate-pulse'
+              }`}
+            >
+              {onlineRoom?.health === 'connected' ? '●' : '◌'} {session.roomCode}
+            </button>
           )}
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
@@ -176,13 +279,11 @@ export function DoppelkopfTable({
               type="button"
               data-testid="btn-doko-announce"
               onClick={() =>
-                setState((curr) =>
-                  dispatchDokoAction(curr, {
-                    type: 'ANNOUNCE',
-                    player: 0,
-                    team: announceable,
-                  }),
-                )
+                submitAction({
+                  type: 'ANNOUNCE',
+                  player: mySeat,
+                  team: announceable,
+                })
               }
               className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-extrabold cursor-pointer"
             >
@@ -190,7 +291,7 @@ export function DoppelkopfTable({
             </button>
           )}
           <span className="hidden sm:inline text-xs text-stone-300 px-2 py-1 rounded-lg bg-stone-900/70">
-            Punkte: <strong className="text-amber-300">{totals[0]}</strong>
+            Punkte: <strong className="text-amber-300">{totals[mySeat]}</strong>
           </span>
           <button
             type="button"
@@ -211,8 +312,24 @@ export function DoppelkopfTable({
         </div>
       </header>
 
+      <div className="w-full px-3 py-1 bg-stone-950/50 border-b border-amber-500/20 flex items-center justify-center flex-wrap gap-x-3 gap-y-0.5 text-xs z-20">
+        <span className="text-stone-300">
+          Stich <strong className="text-white">{Math.min(12, state.completedTricks.length + (pausedTrick ? 0 : 1))}/12</strong>
+        </span>
+        {state.reAnnounced && (
+          <span className="px-2 py-0.5 rounded-full bg-amber-500 text-stone-950 text-[10px] font-bold">
+            Re angesagt!
+          </span>
+        )}
+        {state.kontraAnnounced && (
+          <span className="px-2 py-0.5 rounded-full bg-sky-500 text-stone-950 text-[10px] font-bold">
+            Kontra angesagt!
+          </span>
+        )}
+      </div>
+
       <div className="flex items-center justify-between px-3 sm:px-6 pt-2 gap-2">
-        {([1, 2, 3] as const).map((p) => {
+        {opponentSeats.map((p) => {
           const isTurn = activePlayer === p && !pausedTrick;
           const team = state.revealedTeams[p];
           return (
@@ -223,7 +340,7 @@ export function DoppelkopfTable({
               }`}
             >
               <div className="flex items-center gap-1.5">
-                <span className="font-bold">{PLAYERS[p]}</span>
+                <span className="font-bold">{players[p]}</span>
                 {team && (
                   <span
                     className={`text-[10px] px-1.5 rounded font-bold ${
@@ -275,40 +392,43 @@ export function DoppelkopfTable({
             <div className="relative w-72 h-48 sm:w-84 sm:h-56 flex items-center justify-center">
               {displayedTrick.plays.length === 0 ? (
                 <div className="text-xs sm:text-sm text-emerald-200/70 border border-dashed border-emerald-400/30 rounded-2xl px-6 py-8 text-center">
-                  {activePlayer === 0
+                  {activePlayer === mySeat
                     ? 'Du spielst aus — wähle eine Karte!'
-                    : `${PLAYERS[activePlayer!]} spielt aus …`}
+                    : `${players[activePlayer!]} spielt aus …`}
                 </div>
               ) : (
-                displayedTrick.plays.map((play, idx) => (
-                  <div
-                    key={`${displayedTrick.index}-${play.card.id}`}
-                    style={getThrowStyle(play.player, 4, play.card.id, displayedTrick.index, idx)}
-                    className="card-thrown flex flex-col items-center gap-1"
-                  >
-                    <CardButton
-                      card={toDisplayCard(play.card)}
-                      theme={theme}
-                      size="md"
-                      testId={`doko-thrown-${play.card.id}`}
-                    />
-                    <span
-                      className={[
-                        'text-[10px] sm:text-[11px] font-semibold px-2 py-0.5 rounded-full shadow-md',
-                        displayedTrick.winner === play.player
-                          ? 'bg-amber-500 text-stone-950 ring-2 ring-amber-200/80'
-                          : 'bg-stone-950/85 text-stone-200 border border-white/10',
-                      ].join(' ')}
+                displayedTrick.plays.map((play, idx) => {
+                  const relPlayer = (play.player - mySeat + 4) % 4;
+                  return (
+                    <div
+                      key={`${displayedTrick.index}-${play.card.id}`}
+                      style={getThrowStyle(relPlayer, 4, play.card.id, displayedTrick.index, idx)}
+                      className="card-thrown flex flex-col items-center gap-1"
                     >
-                      {PLAYERS[play.player]}
-                    </span>
-                  </div>
-                ))
+                      <CardButton
+                        card={toDisplayCard(play.card)}
+                        theme={theme}
+                        size="md"
+                        testId={`doko-thrown-${play.card.id}`}
+                      />
+                      <span
+                        className={[
+                          'text-[10px] sm:text-[11px] font-semibold px-2 py-0.5 rounded-full shadow-md',
+                          displayedTrick.winner === play.player
+                            ? 'bg-amber-500 text-stone-950 ring-2 ring-amber-200/80'
+                            : 'bg-stone-950/85 text-stone-200 border border-white/10',
+                        ].join(' ')}
+                      >
+                        {players[play.player]}
+                      </span>
+                    </div>
+                  );
+                })
               )}
             </div>
             {pausedTrick && pausedTrick.winner !== undefined && (
               <div className="text-xs font-semibold text-amber-300 bg-stone-950/75 px-3 py-1 rounded-full z-30">
-                Stich geht an {PLAYERS[pausedTrick.winner]} ({pausedTrick.points} Augen)
+                Stich geht an {players[pausedTrick.winner]} ({pausedTrick.points} Augen)
               </div>
             )}
           </div>
@@ -328,9 +448,9 @@ export function DoppelkopfTable({
               {state.result.isSilentSolo ? ' (Stilles Solo)' : ''}
             </h2>
             <div className="text-xs text-center text-stone-300">
-              Re ({state.result.rePlayers.map((p) => PLAYERS[p]).join(' & ')}):{' '}
+              Re ({state.result.rePlayers.map((p) => players[p]).join(' & ')}):{' '}
               <strong>{state.result.rePoints}</strong> · Kontra (
-              {state.result.kontraPlayers.map((p) => PLAYERS[p]).join(' & ')}):{' '}
+              {state.result.kontraPlayers.map((p) => players[p]).join(' & ')}):{' '}
               <strong>{state.result.kontraPoints}</strong>
             </div>
 
@@ -345,24 +465,30 @@ export function DoppelkopfTable({
                 <span className="text-stone-300">Dein Ergebnis</span>
                 <span
                   className={
-                    state.result.deltas[0] >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                    state.result.deltas[mySeat] >= 0 ? 'text-emerald-400' : 'text-rose-400'
                   }
                 >
-                  {state.result.deltas[0] > 0
-                    ? `+${state.result.deltas[0]}`
-                    : state.result.deltas[0]}{' '}
+                  {state.result.deltas[mySeat] > 0
+                    ? `+${state.result.deltas[mySeat]}`
+                    : state.result.deltas[mySeat]}{' '}
                   Pkt.
                 </span>
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={handleNextRound}
-              className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold text-sm cursor-pointer"
-            >
-              Nächstes Spiel
-            </button>
+            {isHost ? (
+              <button
+                type="button"
+                onClick={handleNextRound}
+                className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold text-sm cursor-pointer"
+              >
+                Nächstes Spiel
+              </button>
+            ) : (
+              <div className="text-xs text-center text-stone-400 py-1">
+                Warte auf Gastgeber für die nächste Runde …
+              </div>
+            )}
           </div>
         )}
       </main>
@@ -370,7 +496,7 @@ export function DoppelkopfTable({
       <footer className="w-full px-2 sm:px-4 pb-3 pt-1 bg-gradient-to-t from-black/60 to-transparent">
         <div className="flex items-center justify-between max-w-3xl mx-auto px-2 mb-1 text-[11px] text-stone-300">
           <div className="flex items-center gap-2">
-            <span className="font-bold text-white">Du</span>
+            <span className="font-bold text-white">{players[mySeat]}</span>
             <span
               className={`px-1.5 py-0.5 rounded font-bold ${
                 ownTeam === 're' ? 'bg-amber-500 text-stone-950' : 'bg-sky-500 text-stone-950'
@@ -379,16 +505,16 @@ export function DoppelkopfTable({
               {ownTeam === 're' ? 'Team Re' : 'Team Kontra'}
             </span>
           </div>
-          {state.phase === 'TRICK_PLAY' && activePlayer === 0 && !pausedTrick && (
+          {state.phase === 'TRICK_PLAY' && activePlayer === mySeat && !pausedTrick && (
             <span className="text-amber-300 font-semibold animate-pulse">Du bist am Zug</span>
           )}
         </div>
 
         <HandFan
           theme={theme}
-          items={state.hands[0].map((card) => {
+          items={state.hands[mySeat].map((card) => {
             const isTurn =
-              state.phase === 'TRICK_PLAY' && activePlayer === 0 && pausedTrick === null;
+              state.phase === 'TRICK_PLAY' && activePlayer === mySeat && pausedTrick === null;
             const isLegal = legalIds.has(card.id);
             return {
               key: card.id,

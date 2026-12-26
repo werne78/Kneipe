@@ -15,35 +15,56 @@ import {
 } from '../../games/schafkopf/rules';
 import type {
   FourPlayerIndex,
+  SchafkopfAction,
   SchafkopfGameType,
   SchafkopfState,
   SchafkopfTrick,
 } from '../../games/schafkopf/types';
+import type { OnlineRoomController } from '../../net/useOnlineRoom';
 import type { AppSettings } from '../../storage/localStore';
 import type { CardTheme } from '../../themes/types';
 import { getThrowStyle } from '../utils/throwAnimation';
 import { CardButton } from './CardButton';
 import { HandFan } from './HandFan';
 
-const PLAYERS: readonly [string, string, string, string] = ['Du', 'Anna', 'Bernd', 'Clara'];
+const DEFAULT_PLAYERS: readonly [string, string, string, string] = ['Du', 'Anna', 'Bernd', 'Clara'];
 
 interface SchafkopfTableProps {
   theme: CardTheme;
   settings: AppSettings;
+  onlineRoom?: OnlineRoomController;
   onBackToHome: () => void;
   onOpenRules: () => void;
+  onOpenOnlineLobby?: () => void;
   onOpenSettings: () => void;
 }
 
 export function SchafkopfTable({
   theme,
   settings,
+  onlineRoom,
   onBackToHome,
   onOpenRules,
+  onOpenOnlineLobby,
   onOpenSettings,
 }: SchafkopfTableProps) {
+  const session = onlineRoom?.session?.game === 'schafkopf' ? onlineRoom.session : null;
+  const isOnline = session !== null;
+  const isHost = !isOnline || session.role === 'host';
+  const mySeat = (isOnline ? session.mySeat : 0) as FourPlayerIndex;
+
+  const players: readonly [string, string, string, string] = useMemo(() => {
+    if (!session || session.seats.length < 4) return DEFAULT_PLAYERS;
+    return [
+      session.seats[0]?.name ?? DEFAULT_PLAYERS[0],
+      session.seats[1]?.name ?? DEFAULT_PLAYERS[1],
+      session.seats[2]?.name ?? DEFAULT_PLAYERS[2],
+      session.seats[3]?.name ?? DEFAULT_PLAYERS[3],
+    ];
+  }, [session]);
+
   const [state, setState] = useState<SchafkopfState>(() =>
-    createInitialSchafkopfState(0, Date.now()),
+    session?.snapshot ? (session.snapshot as SchafkopfState) : createInitialSchafkopfState(0, Date.now()),
   );
   const [totals, setTotals] = useState<[number, number, number, number]>([0, 0, 0, 0]);
   const [pausedTrick, setPausedTrick] = useState<SchafkopfTrick | null>(null);
@@ -55,6 +76,66 @@ export function SchafkopfTable({
   const [recordedSeed, setRecordedSeed] = useState<number | null>(null);
 
   const activePlayer = getActiveSchafkopfPlayer(state);
+
+  useEffect(() => {
+    if (isOnline && isHost && onlineRoom && session && !session.snapshot) {
+      onlineRoom.hostPublishState(state);
+    }
+  }, [isOnline, isHost, onlineRoom, session, state]);
+
+  useEffect(() => {
+    if (!isOnline || !onlineRoom) return;
+    if (isHost) {
+      onlineRoom.onRemoteAction((rawAction, fromSeat) => {
+        const action = rawAction as SchafkopfAction;
+        const actor = action.type === 'MAKE_CALL' ? action.call.player : action.player;
+        if (actor !== fromSeat) return;
+        setState((curr) => {
+          try {
+            const next = dispatchSchafkopfAction(curr, action);
+            if (next.completedTricks.length > curr.completedTricks.length) {
+              setPausedTrick(next.completedTricks[next.completedTricks.length - 1]);
+            }
+            onlineRoom.hostPublishState(next);
+            return next;
+          } catch {
+            return curr;
+          }
+        });
+      });
+    } else {
+      onlineRoom.onStateSync((rawState) => {
+        const next = rawState as SchafkopfState;
+        setState((curr) => {
+          if (next.completedTricks.length > curr.completedTricks.length) {
+            setPausedTrick(next.completedTricks[next.completedTricks.length - 1]);
+          }
+          return next;
+        });
+      });
+    }
+  }, [isOnline, isHost, onlineRoom]);
+
+  const submitAction = useCallback(
+    (action: SchafkopfAction) => {
+      setExplanation(null);
+      if (isOnline && !isHost && onlineRoom) {
+        onlineRoom.guestSendAction(action);
+        return;
+      }
+      setState((curr) => {
+        const next = dispatchSchafkopfAction(curr, action);
+        if (next.completedTricks.length > curr.completedTricks.length) {
+          setPausedTrick(next.completedTricks[next.completedTricks.length - 1]);
+        }
+        if (isOnline && isHost && onlineRoom) {
+          onlineRoom.hostPublishState(next);
+        }
+        return next;
+      });
+    },
+    [isOnline, isHost, onlineRoom],
+  );
 
   useEffect(() => {
     if (state.phase === 'SCORING' && state.result && recordedSeed !== state.seed) {
@@ -76,13 +157,18 @@ export function SchafkopfTable({
 
   useEffect(() => {
     if (pausedTrick) return;
-    if (activePlayer === null || activePlayer === 0) return;
+    if (activePlayer === null || !isHost) return;
+
+    const isAISeat = isOnline
+      ? Boolean(session?.seats[activePlayer]?.isAI)
+      : activePlayer !== 0;
+    if (!isAISeat) return;
 
     const diff = activePlayer === 1 ? settings.leftAIDifficulty : settings.rightAIDifficulty;
     const timer = window.setTimeout(() => {
       setState((curr) => {
         const act = getActiveSchafkopfPlayer(curr);
-        if (act === null || act === 0) return curr;
+        if (act === null) return curr;
         const action = decideSchafkopfAIAction(
           curr,
           act,
@@ -93,80 +179,96 @@ export function SchafkopfTable({
         if (next.completedTricks.length > curr.completedTricks.length) {
           setPausedTrick(next.completedTricks[next.completedTricks.length - 1]);
         }
+        if (isOnline && onlineRoom) {
+          onlineRoom.hostPublishState(next);
+        }
         return next;
       });
     }, settings.aiDelayMs);
 
     return () => window.clearTimeout(timer);
-  }, [activePlayer, pausedTrick, settings.aiDelayMs, settings.leftAIDifficulty, settings.rightAIDifficulty]);
+  }, [
+    activePlayer,
+    pausedTrick,
+    settings.aiDelayMs,
+    settings.leftAIDifficulty,
+    settings.rightAIDifficulty,
+    isHost,
+    isOnline,
+    session,
+    onlineRoom,
+  ]);
 
   const legalIds = useMemo(() => {
     if (
       state.phase !== 'TRICK_PLAY' ||
-      activePlayer !== 0 ||
+      activePlayer !== mySeat ||
       pausedTrick !== null ||
       !state.call
     ) {
       return new Set<string>();
     }
     const legal = getSchafkopfLegalCards(
-      state.hands[0],
+      state.hands[mySeat],
       state.currentTrick,
       state.call,
-      0,
+      mySeat,
       state.partner,
     );
     return new Set(legal.map((c) => c.id));
-  }, [state, activePlayer, pausedTrick]);
+  }, [state, activePlayer, mySeat, pausedTrick]);
 
-  const callableSuits = useMemo(() => getCallableSuits(state.hands[0]), [state.hands]);
+  const callableSuits = useMemo(() => getCallableSuits(state.hands[mySeat]), [state.hands, mySeat]);
 
   const handleCardClick = useCallback(
     (card: Card) => {
-      if (pausedTrick || state.phase !== 'TRICK_PLAY' || activePlayer !== 0 || !state.call) return;
+      if (pausedTrick || state.phase !== 'TRICK_PLAY' || activePlayer !== mySeat || !state.call) return;
       const exp = explainSchafkopfIllegalMove(
         card,
-        state.hands[0],
+        state.hands[mySeat],
         state.currentTrick,
         state.call,
-        0,
+        mySeat,
         state.partner,
       );
       if (exp) {
         setExplanation(exp);
         return;
       }
-      setExplanation(null);
-      const next = dispatchSchafkopfAction(state, {
+      submitAction({
         type: 'PLAY_CARD',
-        player: 0,
+        player: mySeat,
         cardId: card.id,
       });
-      if (next.completedTricks.length > state.completedTricks.length) {
-        setPausedTrick(next.completedTricks[next.completedTricks.length - 1]);
-      }
-      setState(next);
     },
-    [pausedTrick, state, activePlayer],
+    [pausedTrick, state, activePlayer, mySeat, submitAction],
   );
 
   const handleCall = (gameType: SchafkopfGameType, calledSuit?: Exclude<Suit, 'herz'>) => {
-    setState((curr) =>
-      dispatchSchafkopfAction(curr, {
-        type: 'MAKE_CALL',
-        call: { player: 0, gameType, calledSuit },
-      }),
-    );
+    submitAction({
+      type: 'MAKE_CALL',
+      call: { player: mySeat, gameType, calledSuit },
+    });
   };
 
   const handleNextRound = () => {
+    if (isOnline && !isHost) return;
     const nextDealer = ((state.dealer + 1) % 4) as FourPlayerIndex;
+    const fresh = createInitialSchafkopfState(nextDealer, Date.now());
     setPausedTrick(null);
     setExplanation(null);
-    setState(createInitialSchafkopfState(nextDealer, Date.now()));
+    setState(fresh);
+    if (isOnline && onlineRoom) {
+      onlineRoom.hostPublishState(fresh);
+    }
   };
 
   const displayedTrick = pausedTrick ?? state.currentTrick;
+  const opponentSeats: readonly [FourPlayerIndex, FourPlayerIndex, FourPlayerIndex] = [
+    ((mySeat + 1) % 4) as FourPlayerIndex,
+    ((mySeat + 2) % 4) as FourPlayerIndex,
+    ((mySeat + 3) % 4) as FourPlayerIndex,
+  ];
 
   return (
     <div
@@ -184,10 +286,24 @@ export function SchafkopfTable({
             ← Menü
           </button>
           <span className="font-black text-amber-400 text-sm sm:text-base">Schafkopf</span>
+          {isOnline && session && (
+            <button
+              type="button"
+              data-testid="btn-room-badge"
+              onClick={onOpenOnlineLobby}
+              className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-bold border cursor-pointer ${
+                onlineRoom?.health === 'connected'
+                  ? 'bg-emerald-950/80 text-emerald-300 border-emerald-500/40'
+                  : 'bg-amber-950/80 text-amber-300 border-amber-500/40 animate-pulse'
+              }`}
+            >
+              {onlineRoom?.health === 'connected' ? '●' : '◌'} {session.roomCode}
+            </button>
+          )}
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           <span className="text-xs text-stone-300 px-2 py-1 rounded-lg bg-stone-900/70">
-            Punkte: <strong className="text-amber-300">{totals[0]}</strong>
+            Punkte: <strong className="text-amber-300">{totals[mySeat]}</strong>
           </span>
           <button
             type="button"
@@ -212,7 +328,7 @@ export function SchafkopfTable({
         <div className="w-full px-3 py-1.5 bg-stone-950/50 border-b border-amber-500/25 flex items-center justify-center flex-wrap gap-x-3 gap-y-0.5 text-xs z-20">
           <span className="font-bold text-amber-300">{formatSchafkopfCall(state.call)}</span>
           <span className="text-stone-300">
-            Spieler: <strong className="text-white">{PLAYERS[state.call.player]}</strong>
+            Spieler: <strong className="text-white">{players[state.call.player]}</strong>
           </span>
           {(state.phase === 'TRICK_PLAY' || pausedTrick !== null) && (
             <span className="text-stone-400">
@@ -223,7 +339,7 @@ export function SchafkopfTable({
       )}
 
       <div className="flex items-center justify-between px-3 sm:px-6 pt-2 gap-2">
-        {([1, 2, 3] as const).map((p) => {
+        {opponentSeats.map((p) => {
           const isTurn = activePlayer === p && !pausedTrick;
           const isCaller = state.call?.player === p;
           const isRevealedPartner = state.partnerRevealed && state.partner === p;
@@ -235,7 +351,7 @@ export function SchafkopfTable({
               }`}
             >
               <div className="flex items-center gap-1.5">
-                <span className="font-bold">{PLAYERS[p]}</span>
+                <span className="font-bold">{players[p]}</span>
                 {isCaller && (
                   <span className="text-[10px] px-1.5 rounded bg-amber-500 text-stone-950 font-bold">
                     Spieler
@@ -286,7 +402,7 @@ export function SchafkopfTable({
             <h2 className="text-base sm:text-lg font-bold text-amber-300 mb-1">
               Spielansage (Schafkopf)
             </h2>
-            {activePlayer === 0 ? (
+            {activePlayer === mySeat ? (
               <div className="space-y-3 mt-2">
                 {callableSuits.length > 0 && (
                   <div>
@@ -330,9 +446,7 @@ export function SchafkopfTable({
                 <button
                   type="button"
                   data-testid="schafkopf-pass"
-                  onClick={() =>
-                    setState((curr) => dispatchSchafkopfAction(curr, { type: 'PASS_CALL', player: 0 }))
-                  }
+                  onClick={() => submitAction({ type: 'PASS_CALL', player: mySeat })}
                   className="w-full py-2 rounded-xl bg-stone-700 hover:bg-stone-600 text-stone-100 font-semibold text-sm cursor-pointer"
                 >
                   Weiter (nicht spielen)
@@ -340,7 +454,7 @@ export function SchafkopfTable({
               </div>
             ) : (
               <p className="text-xs text-amber-200 animate-pulse py-3">
-                {PLAYERS[activePlayer!]} überlegt …
+                {players[activePlayer!]} überlegt …
               </p>
             )}
           </div>
@@ -351,35 +465,38 @@ export function SchafkopfTable({
             <div className="relative w-72 h-48 sm:w-84 sm:h-56 flex items-center justify-center">
               {displayedTrick.plays.length === 0 ? (
                 <div className="text-xs sm:text-sm text-emerald-200/70 border border-dashed border-emerald-400/30 rounded-2xl px-6 py-8 text-center">
-                  {activePlayer === 0
+                  {activePlayer === mySeat
                     ? 'Du spielst aus — wähle eine Karte!'
-                    : `${PLAYERS[activePlayer!]} spielt aus …`}
+                    : `${players[activePlayer!]} spielt aus …`}
                 </div>
               ) : (
-                displayedTrick.plays.map((play, idx) => (
-                  <div
-                    key={`${displayedTrick.index}-${play.card.id}`}
-                    style={getThrowStyle(play.player, 4, play.card.id, displayedTrick.index, idx)}
-                    className="card-thrown flex flex-col items-center gap-1"
-                  >
-                    <CardButton card={play.card} theme={theme} size="md" />
-                    <span
-                      className={[
-                        'text-[10px] sm:text-[11px] font-semibold px-2 py-0.5 rounded-full shadow-md',
-                        displayedTrick.winner === play.player
-                          ? 'bg-amber-500 text-stone-950 ring-2 ring-amber-200/80'
-                          : 'bg-stone-950/85 text-stone-200 border border-white/10',
-                      ].join(' ')}
+                displayedTrick.plays.map((play, idx) => {
+                  const relPlayer = (play.player - mySeat + 4) % 4;
+                  return (
+                    <div
+                      key={`${displayedTrick.index}-${play.card.id}`}
+                      style={getThrowStyle(relPlayer, 4, play.card.id, displayedTrick.index, idx)}
+                      className="card-thrown flex flex-col items-center gap-1"
                     >
-                      {PLAYERS[play.player]}
-                    </span>
-                  </div>
-                ))
+                      <CardButton card={play.card} theme={theme} size="md" />
+                      <span
+                        className={[
+                          'text-[10px] sm:text-[11px] font-semibold px-2 py-0.5 rounded-full shadow-md',
+                          displayedTrick.winner === play.player
+                            ? 'bg-amber-500 text-stone-950 ring-2 ring-amber-200/80'
+                            : 'bg-stone-950/85 text-stone-200 border border-white/10',
+                        ].join(' ')}
+                      >
+                        {players[play.player]}
+                      </span>
+                    </div>
+                  );
+                })
               )}
             </div>
             {pausedTrick && pausedTrick.winner !== undefined && (
               <div className="text-xs font-semibold text-amber-300 bg-stone-950/75 px-3 py-1 rounded-full z-30">
-                Stich geht an {PLAYERS[pausedTrick.winner]} ({pausedTrick.points} Augen)
+                Stich geht an {players[pausedTrick.winner]} ({pausedTrick.points} Augen)
               </div>
             )}
           </div>
@@ -410,7 +527,7 @@ export function SchafkopfTable({
                 <p className="text-xs text-stone-300">
                   Spielerteam:{' '}
                   <strong className="text-amber-200">
-                    {state.result.declarerTeam.map((p) => PLAYERS[p]).join(' & ')}
+                    {state.result.declarerTeam.map((p) => players[p]).join(' & ')}
                   </strong>
                 </p>
                 <div className="rounded-xl bg-stone-900 border border-stone-800 p-3 text-xs space-y-1 text-left">
@@ -444,25 +561,31 @@ export function SchafkopfTable({
                     <span className="text-stone-300 font-semibold">Dein Ergebnis</span>
                     <span
                       className={`font-bold ${
-                        state.result.deltas[0] >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                        state.result.deltas[mySeat] >= 0 ? 'text-emerald-400' : 'text-rose-400'
                       }`}
                     >
-                      {state.result.deltas[0] > 0
-                        ? `+${state.result.deltas[0]}`
-                        : state.result.deltas[0]}{' '}
+                      {state.result.deltas[mySeat] > 0
+                        ? `+${state.result.deltas[mySeat]}`
+                        : state.result.deltas[mySeat]}{' '}
                       Punkte
                     </span>
                   </div>
                 </div>
               </>
             )}
-            <button
-              type="button"
-              onClick={handleNextRound}
-              className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold text-sm cursor-pointer"
-            >
-              Nächstes Spiel
-            </button>
+            {isHost ? (
+              <button
+                type="button"
+                onClick={handleNextRound}
+                className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold text-sm cursor-pointer"
+              >
+                Nächstes Spiel
+              </button>
+            ) : (
+              <div className="text-xs text-stone-400 py-1">
+                Warte auf Gastgeber für die nächste Runde …
+              </div>
+            )}
           </div>
         )}
       </main>
@@ -470,28 +593,28 @@ export function SchafkopfTable({
       <footer className="w-full px-2 sm:px-4 pb-3 pt-1 bg-gradient-to-t from-black/60 to-transparent">
         <div className="flex items-center justify-between max-w-3xl mx-auto px-2 mb-1 text-[11px] text-stone-300">
           <div className="flex items-center gap-2">
-            <span className="font-bold text-white">Du</span>
-            {state.call?.player === 0 && (
+            <span className="font-bold text-white">{players[mySeat]}</span>
+            {state.call?.player === mySeat && (
               <span className="px-1.5 py-0.5 rounded bg-amber-500 text-stone-950 font-bold">
                 Spieler
               </span>
             )}
-            {state.partner === 0 && state.call?.gameType === 'sauspiel' && (
+            {state.partner === mySeat && state.call?.gameType === 'sauspiel' && (
               <span className="px-1.5 py-0.5 rounded bg-emerald-500 text-stone-950 font-bold">
                 Partner (Rufsau)
               </span>
             )}
           </div>
-          {state.phase === 'TRICK_PLAY' && activePlayer === 0 && !pausedTrick && (
+          {state.phase === 'TRICK_PLAY' && activePlayer === mySeat && !pausedTrick && (
             <span className="text-amber-300 font-semibold animate-pulse">Du bist am Zug</span>
           )}
         </div>
 
         <HandFan
           theme={theme}
-          items={state.hands[0].map((card) => {
+          items={state.hands[mySeat].map((card) => {
             const isTurn =
-              state.phase === 'TRICK_PLAY' && activePlayer === 0 && pausedTrick === null;
+              state.phase === 'TRICK_PLAY' && activePlayer === mySeat && pausedTrick === null;
             const isLegal = legalIds.has(card.id);
             return {
               key: card.id,
