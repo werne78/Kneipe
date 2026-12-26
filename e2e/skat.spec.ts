@@ -95,7 +95,22 @@ test('spielt eine komplette Partie Ende-zu-Ende ohne externe Requests und führt
   });
 
   await page.goto('/?seed=42');
-  await expect(page.getByText('Kneipe')).toBeVisible();
+  await expect(page.getByTestId('home-screen')).toBeVisible();
+
+  await page.getByTestId('rules-doppelkopf').click();
+  await expect(page.getByTestId('rules-wizard-modal')).toBeVisible();
+  await page.getByTestId('wizard-next').click();
+  await page.getByLabel('Wizard schließen').click();
+
+  await page.getByTestId('play-schafkopf').click();
+  await expect(page.getByTestId('schafkopf-table')).toBeVisible();
+  await page.getByTestId('btn-back-home').click();
+
+  await page.getByTestId('play-doppelkopf').click();
+  await expect(page.getByTestId('doppelkopf-table')).toBeVisible();
+  await page.getByTestId('btn-back-home').click();
+
+  await page.getByTestId('play-skat').click();
 
   await playUntilRoundEnds(page, true);
 
@@ -128,6 +143,8 @@ test('funktioniert im mobilen Viewport (390x844) komplett offline', async ({ bro
   });
 
   await page.goto('/?seed=1234');
+  await expect(page.getByTestId('home-screen')).toBeVisible();
+  await page.getByTestId('play-skat').click();
   await expect(page.getByTestId('player-hand')).toBeVisible();
 
   await context.setOffline(true);

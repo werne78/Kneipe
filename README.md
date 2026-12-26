@@ -1,11 +1,13 @@
-# Kneipe — Open-Source Offline-Skat
+# Kneipe — Open-Source Offline-Kartenspiele (Skat, Schafkopf & Doppelkopf)
 
-**Kneipe** ist eine 100 % offline-fähige, datenschutzfreundliche Open-Source-Skat-App für Webbrowser, iOS und Android nach der offiziellen **Internationalen Skatordnung (ISkO)**.
+**Kneipe** ist eine 100 % offline-fähige, datenschutzfreundliche Open-Source-App für Webbrowser, iOS und Android mit **Skat (ISkO)**, **Schafkopf** und **Doppelkopf** — inklusive lokalem Regel-Wizard für alle drei Spiele.
 
 - **Live spielen (GitHub Pages):** https://werne78.github.io/Kneipe/
 
 ## Features
 
+- **3 Klassiker in einer App:** Startbildschirm zur Auswahl zwischen **Skat** (3 Spieler, ISkO), **Schafkopf** (4 Spieler, Sauspiel mit Rufsau, Wenz & Farbsolo) und **Doppelkopf** (4 Spieler, 48 Karten, Re/Kontra, Dullen, Fuchs & Karlchen).
+- **Interaktiver Regel-Wizard:** Geführter 5-Schritte-Lernmodus für alle drei Spiele direkt von der Startseite (und jederzeit im Spiel über `?`) — mit echten Beispielkarten aus dem gewählten Blatt.
 - **100 % Open-Source (MIT):** Code, Build-Tooling und zwei umschaltbare vektorbasierte Kartenblätter: **Deutsches Blatt (Altenburger Stil, MIT/CC0)** sowie **Französisches Blatt (`nikku/skaat-deck`, MIT / Public Domain)**.
 - **Offizielle ISkO-Regeln:** Korrektes Reizen (Vorhand / Mittelhand / Hinterhand), Bedienpflicht, Trumpfhierarchie, Spitzen (*Mit/Ohne*), Überreizen-Abrechnung, Farbspiel, Grand und Null (inkl. Hand, Schneider, Schwarz, Ouvert).
 - **Kontextbezogene Regelerklärungen im Spiel:**
