@@ -178,12 +178,15 @@ export function App() {
 
   useEffect(() => {
     if (!pausedTrick) return;
-    const pauseMs = Math.max(250, Math.min(950, settings.aiDelayMs + 350));
+    const isFinalTrick = gameState.phase === 'SCORING';
+    const pauseMs = isFinalTrick
+      ? Math.max(1100, settings.aiDelayMs + 750)
+      : Math.max(250, Math.min(950, settings.aiDelayMs + 350));
     const timer = window.setTimeout(() => {
       setPausedTrick(null);
     }, pauseMs);
     return () => window.clearTimeout(timer);
-  }, [pausedTrick, settings.aiDelayMs]);
+  }, [pausedTrick, settings.aiDelayMs, gameState.phase]);
 
   useEffect(() => {
     if (pausedTrick) return;
@@ -641,7 +644,7 @@ export function App() {
             </div>
           )}
 
-        {gameState.phase === 'TRICK_PLAY' && displayedTrick && (
+        {(gameState.phase === 'TRICK_PLAY' || pausedTrick !== null) && displayedTrick && (
           <div
             data-testid="trick-area"
             className="flex flex-col items-center justify-center gap-2 w-full"
