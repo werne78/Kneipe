@@ -299,44 +299,27 @@ export function SkatTable({
   return (
     <div className="h-dvh w-full felt-table wood-rim flex flex-col justify-between overflow-hidden text-stone-100">
       <header className="flex items-center justify-between gap-2 px-3 py-2 bg-stone-950/65 border-b border-white/10 backdrop-blur-xs z-30">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             data-testid="btn-back-home"
             onClick={onBackToHome}
-            className="px-2 py-1 rounded-lg bg-stone-800/90 hover:bg-stone-700 text-xs font-semibold border border-white/10 cursor-pointer shrink-0"
+            className="px-2 py-1 rounded-lg bg-stone-800/90 hover:bg-stone-700 text-xs font-semibold border border-white/10 cursor-pointer"
           >
             ← Menü
           </button>
           <span className="font-black text-amber-400 tracking-tight text-sm sm:text-base">
             Skat
           </span>
-          {gameState.declaration && (
-            <span
-              data-testid="active-game-badge"
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-200 text-xs font-semibold truncate"
-            >
-              {gameState.declaration.gameType !== 'grand' &&
-                gameState.declaration.gameType !== 'null' &&
-                theme.renderSuitIcon(gameState.declaration.gameType, 'w-3.5 h-3.5')}
-              {formatDeclarationName(gameState.declaration)}
-              {gameState.declarer !== null && ` (${PLAYER_NAMES[gameState.declarer]})`}
-            </span>
-          )}
-          {gameState.phase === 'TRICK_PLAY' && (
-            <span className="hidden sm:inline text-xs text-stone-400">
-              Stich {Math.min(10, gameState.completedTricks.length + 1)}/10
-            </span>
-          )}
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           {canInspectLastTrick && (
             <button
               type="button"
               data-testid="btn-last-trick"
               onClick={() => setShowLastTrick((v) => !v)}
-              className="px-2.5 py-1 rounded-lg bg-stone-800/90 hover:bg-stone-700 text-xs font-medium border border-white/10 cursor-pointer"
+              className="px-2 py-1 rounded-lg bg-stone-800/90 hover:bg-stone-700 text-[11px] sm:text-xs font-medium border border-white/10 cursor-pointer"
             >
               Letzter Stich
             </button>
@@ -347,7 +330,7 @@ export function SkatTable({
                 type="button"
                 data-testid="btn-claim-rest"
                 onClick={handleClaimRest}
-                className="px-2.5 py-1 rounded-lg bg-emerald-800/80 hover:bg-emerald-700 text-xs font-medium border border-emerald-500/30 cursor-pointer"
+                className="px-2 py-1 rounded-lg bg-emerald-800/80 hover:bg-emerald-700 text-[11px] sm:text-xs font-medium border border-emerald-500/30 cursor-pointer"
               >
                 Rest
               </button>
@@ -355,7 +338,7 @@ export function SkatTable({
                 type="button"
                 data-testid="btn-concede"
                 onClick={handleConcede}
-                className="px-2.5 py-1 rounded-lg bg-rose-900/70 hover:bg-rose-800 text-xs font-medium border border-rose-500/30 cursor-pointer"
+                className="px-2 py-1 rounded-lg bg-rose-900/70 hover:bg-rose-800 text-[11px] sm:text-xs font-medium border border-rose-500/30 cursor-pointer"
               >
                 Aufgeben
               </button>
@@ -365,14 +348,14 @@ export function SkatTable({
             type="button"
             data-testid="btn-scoresheet"
             onClick={() => setShowScoreSheet(true)}
-            className="px-2.5 py-1 rounded-lg bg-stone-800/90 hover:bg-stone-700 text-xs font-medium border border-white/10 cursor-pointer"
+            className="px-2 py-1 rounded-lg bg-stone-800/90 hover:bg-stone-700 text-[11px] sm:text-xs font-medium border border-white/10 cursor-pointer"
           >
             Liste ({totals[0]})
           </button>
           <button
             type="button"
             onClick={onOpenRules}
-            className="px-2.5 py-1 rounded-lg bg-stone-800/90 hover:bg-stone-700 text-xs font-bold border border-white/10 cursor-pointer"
+            className="px-2 py-1 rounded-lg bg-stone-800/90 hover:bg-stone-700 text-xs font-bold border border-white/10 cursor-pointer"
             title="Skat-Regeln"
           >
             ?
@@ -381,13 +364,40 @@ export function SkatTable({
             type="button"
             data-testid="btn-settings"
             onClick={onOpenSettings}
-            className="px-2.5 py-1 rounded-lg bg-stone-800/90 hover:bg-stone-700 text-xs font-medium border border-white/10 cursor-pointer"
+            className="px-2 py-1 rounded-lg bg-stone-800/90 hover:bg-stone-700 text-xs font-medium border border-white/10 cursor-pointer"
             aria-label="Einstellungen"
           >
             ⚙
           </button>
         </div>
       </header>
+
+      {gameState.declaration && (
+        <div
+          data-testid="active-game-badge"
+          className="w-full px-3 py-1.5 bg-stone-950/50 border-b border-amber-500/25 flex items-center justify-center flex-wrap gap-x-3 gap-y-0.5 text-xs z-20"
+        >
+          <span className="inline-flex items-center gap-1.5 font-bold text-amber-300">
+            {gameState.declaration.gameType !== 'grand' &&
+              gameState.declaration.gameType !== 'null' &&
+              theme.renderSuitIcon(gameState.declaration.gameType, 'w-4 h-4')}
+            {formatDeclarationName(gameState.declaration)}
+          </span>
+          {gameState.declarer !== null && (
+            <span className="text-stone-300">
+              Alleinspieler: <strong className="text-white">{PLAYER_NAMES[gameState.declarer]}</strong>
+            </span>
+          )}
+          <span className="text-stone-400">
+            Reizwert: <strong className="text-stone-200">{gameState.bidValue}</strong>
+          </span>
+          {(gameState.phase === 'TRICK_PLAY' || pausedTrick !== null) && (
+            <span className="text-stone-400">
+              Stich <strong className="text-stone-200">{Math.min(10, gameState.completedTricks.length + (pausedTrick ? 0 : 1))}/10</strong>
+            </span>
+          )}
+        </div>
+      )}
 
       <div className="flex items-start justify-between px-3 sm:px-6 pt-2 gap-2">
         {([1, 2] as const).map((p) => {

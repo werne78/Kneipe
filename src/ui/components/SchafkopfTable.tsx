@@ -173,7 +173,7 @@ export function SchafkopfTable({
       className="h-dvh w-full felt-table wood-rim flex flex-col justify-between overflow-hidden text-stone-100"
     >
       <header className="flex items-center justify-between gap-2 px-3 py-2 bg-stone-950/65 border-b border-white/10 z-30">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             data-testid="btn-back-home"
@@ -183,14 +183,9 @@ export function SchafkopfTable({
             ← Menü
           </button>
           <span className="font-black text-amber-400 text-sm sm:text-base">Schafkopf</span>
-          {state.call && (
-            <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-200 text-xs font-semibold truncate">
-              {formatSchafkopfCall(state.call)} ({PLAYERS[state.call.player]})
-            </span>
-          )}
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
-          <span className="hidden sm:inline text-xs text-stone-300 px-2 py-1 rounded-lg bg-stone-900/70">
+          <span className="text-xs text-stone-300 px-2 py-1 rounded-lg bg-stone-900/70">
             Punkte: <strong className="text-amber-300">{totals[0]}</strong>
           </span>
           <button
@@ -211,6 +206,20 @@ export function SchafkopfTable({
           </button>
         </div>
       </header>
+
+      {state.call && (
+        <div className="w-full px-3 py-1.5 bg-stone-950/50 border-b border-amber-500/25 flex items-center justify-center flex-wrap gap-x-3 gap-y-0.5 text-xs z-20">
+          <span className="font-bold text-amber-300">{formatSchafkopfCall(state.call)}</span>
+          <span className="text-stone-300">
+            Spieler: <strong className="text-white">{PLAYERS[state.call.player]}</strong>
+          </span>
+          {(state.phase === 'TRICK_PLAY' || pausedTrick !== null) && (
+            <span className="text-stone-400">
+              Stich <strong className="text-stone-200">{Math.min(8, state.completedTricks.length + (pausedTrick ? 0 : 1))}/8</strong>
+            </span>
+          )}
+        </div>
+      )}
 
       <div className="flex items-center justify-between px-3 sm:px-6 pt-2 gap-2">
         {([1, 2, 3] as const).map((p) => {
