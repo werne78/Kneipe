@@ -4,8 +4,10 @@ import type { GameModeId } from './RulesWizardModal';
 
 interface HomeScreenProps {
   theme: CardTheme;
+  onlineTableCount: number;
   onSelectGame: (game: GameModeId) => void;
   onOpenRules: (game: GameModeId) => void;
+  onOpenOnlineLobby: () => void;
   onOpenSettings: () => void;
 }
 
@@ -48,8 +50,10 @@ const GAMES: readonly {
 
 export function HomeScreen({
   theme,
+  onlineTableCount,
   onSelectGame,
   onOpenRules,
+  onOpenOnlineLobby,
   onOpenSettings,
 }: HomeScreenProps) {
   return (
@@ -66,15 +70,30 @@ export function HomeScreen({
             100% Offline
           </span>
         </div>
-        <button
-          type="button"
-          data-testid="btn-settings"
-          onClick={onOpenSettings}
-          className="px-3 py-1.5 rounded-xl bg-stone-900/90 hover:bg-stone-800 border border-white/10 text-xs sm:text-sm font-medium flex items-center gap-1.5 cursor-pointer transition"
-        >
-          <span>⚙</span>
-          <span>Einstellungen</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            data-testid="btn-online-lobby"
+            onClick={onOpenOnlineLobby}
+            className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-200 text-xs sm:text-sm font-bold flex items-center gap-1.5 cursor-pointer transition"
+          >
+            <span>Mit Freunden</span>
+            {onlineTableCount > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full bg-amber-400 text-stone-950 text-[10px] font-black">
+                {onlineTableCount}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            data-testid="btn-settings"
+            onClick={onOpenSettings}
+            className="px-3 py-1.5 rounded-xl bg-stone-900/90 hover:bg-stone-800 border border-white/10 text-xs sm:text-sm font-medium flex items-center gap-1.5 cursor-pointer transition"
+          >
+            <span>⚙</span>
+            <span className="hidden sm:inline">Einstellungen</span>
+          </button>
+        </div>
       </header>
 
       <main className="flex-1 flex flex-col items-center justify-center px-4 py-6 sm:py-10 max-w-5xl mx-auto w-full">

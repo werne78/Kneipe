@@ -170,7 +170,7 @@ export function useOnlineRoom(): OnlineRoomController {
 
           const seats = [...curr.seats];
           let targetIdx = seats.findIndex(
-            (s) => !s.isAI && s.playerToken === env.playerToken,
+            (s) => s.index !== 0 && !s.isAI && s.playerToken === env.playerToken,
           );
 
           if (targetIdx === -1) {

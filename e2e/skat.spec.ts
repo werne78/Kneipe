@@ -161,3 +161,43 @@ test('funktioniert im mobilen Viewport (390x844) komplett offline', async ({ bro
 
   await context.close();
 });
+
+test('P2P-Multiplayer: 4-stelliger Raumcode, Verbindungs-Check, gemeinsamer Start & parallele Tische', async ({
+  browser,
+}) => {
+  const context = await browser.newContext();
+  const hostPage = await context.newPage();
+  const guestPage = await context.newPage();
+
+  await hostPage.goto('/?transport=local');
+  await guestPage.goto('/?transport=local');
+
+  await hostPage.getByTestId('btn-online-lobby').click();
+  await hostPage.getByTestId('input-player-name').fill('Tobias');
+  await hostPage.getByTestId('btn-create-room').click();
+
+  const roomCode = ((await hostPage.getByTestId('lobby-room-code').textContent()) ?? '').trim();
+  expect(roomCode).toMatch(/^[A-Z0-9]{4}$/);
+
+  await guestPage.getByTestId('btn-online-lobby').click();
+  await guestPage.getByTestId('tab-join-room').click();
+  await guestPage.getByTestId('input-player-name').fill('Lisa');
+  await guestPage.getByTestId('input-room-code').fill(roomCode);
+  await guestPage.getByTestId('btn-join-room').click();
+
+  await expect(hostPage.getByTestId('lobby-seat-1')).toContainText('Lisa');
+
+  await hostPage.getByTestId('btn-check-connection').click();
+  await expect(hostPage.getByTestId('seat-check-ok-1')).toBeVisible();
+
+  await hostPage.getByTestId('btn-start-online-game').click();
+  await expect(hostPage.getByTestId('btn-room-badge')).toContainText(roomCode);
+  await expect(guestPage.getByTestId('btn-room-badge')).toContainText(roomCode);
+  await expect(guestPage.getByTestId('player-hand')).toBeVisible();
+
+  await hostPage.getByTestId('btn-room-badge').click();
+  await hostPage.getByRole('button', { name: 'Andere Online-Tische anzeigen' }).click();
+  await expect(hostPage.getByTestId(`saved-session-${roomCode}`)).toBeVisible();
+
+  await context.close();
+});

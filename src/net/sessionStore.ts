@@ -4,15 +4,27 @@ const SESSIONS_KEY = 'kneipe.online.sessions.v1';
 const PLAYER_TOKEN_KEY = 'kneipe.online.playerToken.v1';
 const PLAYER_NAME_KEY = 'kneipe.online.playerName.v1';
 
+function getStorage(): Storage | null {
+  try {
+    const isLocalMultiTab =
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('transport') === 'local';
+    return isLocalMultiTab ? sessionStorage : localStorage;
+  } catch {
+    return null;
+  }
+}
+
 export function getOrCreatePlayerToken(): string {
   try {
-    const existing = localStorage.getItem(PLAYER_TOKEN_KEY);
+    const store = getStorage();
+    const existing = store?.getItem(PLAYER_TOKEN_KEY);
     if (existing) return existing;
     const token =
       typeof crypto !== 'undefined' && 'randomUUID' in crypto
         ? crypto.randomUUID()
         : `p-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-    localStorage.setItem(PLAYER_TOKEN_KEY, token);
+    store?.setItem(PLAYER_TOKEN_KEY, token);
     return token;
   } catch {
     return `p-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
