@@ -7,7 +7,13 @@ import {
   filterSchafkopfStateForSeat,
   filterSkatStateForSeat,
 } from '../stateFilter';
-import { generateRoomCode, isValidRoomCode, normalizeRoomCode } from '../types';
+import {
+  buildInviteUrl,
+  generateRoomCode,
+  isValidRoomCode,
+  normalizeRoomCode,
+  parseInviteParams,
+} from '../types';
 
 describe('P2P Raumcodes & Datenschutz-Filter', () => {
   it('generiert gültige 4-stellige alphanumerische Raumcodes ohne verwechselbare Zeichen', () => {
@@ -20,11 +26,26 @@ describe('P2P Raumcodes & Datenschutz-Filter', () => {
     expect(normalizeRoomCode(' ab-3x! ')).toBe('AB3X');
   });
 
+  it('erstellt und parst eindeutige Einladungs-Direktlinks sauber', () => {
+    const url = buildInviteUrl('k7m4', 'schafkopf', 'https://werne78.github.io/Kneipe/');
+    expect(url).toBe('https://werne78.github.io/Kneipe/?join=K7M4&game=schafkopf');
+
+    const parsed = parseInviteParams(new URL(url).search);
+    expect(parsed).toEqual({ roomCode: 'K7M4', game: 'schafkopf' });
+
+    // Ohne game-Param fällt es sicher auf skat zurück; ungültige Codes liefern null
+    expect(parseInviteParams('?join=ab29')).toEqual({ roomCode: 'AB29', game: 'skat' });
+    expect(parseInviteParams('?join=12')).toBeNull();
+    expect(parseInviteParams('?game=skat')).toBeNull();
+  });
+
   it('filterSkatStateForSeat verbirgt fremde Hände und den Skat zuverlässig', () => {
     const full = createInitialGameState(0, 42);
     const viewForSeat1 = filterSkatStateForSeat(full, 1);
 
+    // Eigene Hand (Seat 1) ist sichtbar
     expect(viewForSeat1.hands[1]).toEqual(full.hands[1]);
+    // Fremde Hände (Seat 0 und 2) und Skat sind maskiert, aber mit korrekter Länge
     expect(viewForSeat1.hands[0]).toHaveLength(10);
     expect(viewForSeat1.hands[0][0].id).toMatch(/^hidden-/);
     expect(viewForSeat1.hands[2][0].id).toMatch(/^hidden-/);

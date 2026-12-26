@@ -1,5 +1,6 @@
 import type { GameModeId } from '../ui/components/RulesWizardModal';
 
+/** 4-stelliger alphanumerischer Raumcode ohne verwechselbare Zeichen (kein 0/O, 1/I/L). */
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
 export function generateRoomCode(): string {
@@ -29,6 +30,44 @@ export function isValidRoomCode(code: string): boolean {
   return /^[A-Z0-9]{4}$/.test(code);
 }
 
+export interface InviteParams {
+  readonly roomCode: string;
+  readonly game: GameModeId;
+}
+
+export function buildInviteUrl(
+  roomCode: string,
+  game: GameModeId,
+  baseHref?: string,
+): string {
+  const normalized = normalizeRoomCode(roomCode);
+  const rawBase =
+    baseHref ??
+    (typeof window !== 'undefined'
+      ? `${window.location.origin}${window.location.pathname}`
+      : 'https://werne78.github.io/Kneipe/');
+  const url = new URL(rawBase);
+  url.searchParams.set('join', normalized);
+  url.searchParams.set('game', game);
+  return url.toString();
+}
+
+export function parseInviteParams(search: string): InviteParams | null {
+  try {
+    const params = new URLSearchParams(search);
+    const rawJoin = params.get('join');
+    if (!rawJoin) return null;
+    const roomCode = normalizeRoomCode(rawJoin);
+    if (!isValidRoomCode(roomCode)) return null;
+    const rawGame = params.get('game');
+    const game: GameModeId =
+      rawGame === 'schafkopf' || rawGame === 'doppelkopf' ? rawGame : 'skat';
+    return { roomCode, game };
+  } catch {
+    return null;
+  }
+}
+
 export interface OnlineSeat {
   readonly index: number;
   readonly name: string;
@@ -43,7 +82,7 @@ export interface OnlineSeat {
 export type ConnectionHealth = 'connecting' | 'connected' | 'reconnecting' | 'offline';
 
 export interface OnlineSessionRecord {
-  readonly id: string;
+  readonly id: string; // `${game}-${roomCode}`
   readonly roomCode: string;
   readonly game: GameModeId;
   readonly role: 'host' | 'guest';
@@ -53,6 +92,7 @@ export interface OnlineSessionRecord {
   readonly seats: readonly OnlineSeat[];
   readonly started: boolean;
   readonly updatedAt: number;
+  /** Persistierter Spielzustand (beim Host voller State, beim Gast gefilterter State) */
   readonly snapshot: unknown | null;
 }
 

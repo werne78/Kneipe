@@ -4,8 +4,10 @@ import {
   loadSavedPlayerName,
 } from '../../net/sessionStore';
 import {
+  buildInviteUrl,
   isValidRoomCode,
   normalizeRoomCode,
+  type InviteParams,
   type OnlineSessionRecord,
 } from '../../net/types';
 import type { OnlineRoomController } from '../../net/useOnlineRoom';
@@ -19,6 +21,7 @@ const GAME_LABELS: Record<GameModeId, string> = {
 
 interface OnlineLobbyModalProps {
   room: OnlineRoomController;
+  initialInvite?: InviteParams | null;
   onClose: () => void;
   onEnterGame: (game: GameModeId) => void;
   onHostStartGame: (game: GameModeId) => void;
@@ -26,25 +29,44 @@ interface OnlineLobbyModalProps {
 
 export function OnlineLobbyModal({
   room,
+  initialInvite,
   onClose,
   onEnterGame,
   onHostStartGame,
 }: OnlineLobbyModalProps) {
-  const [tab, setTab] = useState<'create' | 'join'>('create');
-  const [selectedGame, setSelectedGame] = useState<GameModeId>('skat');
+  const [tab, setTab] = useState<'create' | 'join'>(initialInvite ? 'join' : 'create');
+  const [selectedGame, setSelectedGame] = useState<GameModeId>(initialInvite?.game ?? 'skat');
   const [playerName, setPlayerName] = useState(() => loadSavedPlayerName());
-  const [joinCode, setJoinCode] = useState('');
-  const [copied, setCopied] = useState(false);
+  const [joinCode, setJoinCode] = useState(initialInvite?.roomCode ?? '');
+  const [copiedMode, setCopiedMode] = useState<'code' | 'link' | null>(null);
 
   const activeSession = room.session;
+  const activeInviteUrl = activeSession
+    ? buildInviteUrl(activeSession.roomCode, activeSession.game)
+    : '';
+  const canNativeShare =
+    typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
-  const handleCopyCode = async (code: string) => {
+  const handleCopy = async (text: string, mode: 'code' | 'link') => {
     try {
-      await navigator.clipboard.writeText(code);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
+      await navigator.clipboard.writeText(text);
+      setCopiedMode(mode);
+      window.setTimeout(() => setCopiedMode(null), 1800);
     } catch {
       // ignore
+    }
+  };
+
+  const handleNativeShare = async () => {
+    if (!activeSession || !canNativeShare) return;
+    try {
+      await navigator.share({
+        title: `Kneipe – ${GAME_LABELS[activeSession.game]}-Tisch`,
+        text: `Spiel mit mir eine Runde ${GAME_LABELS[activeSession.game]}! Raumcode: ${activeSession.roomCode}`,
+        url: activeInviteUrl,
+      });
+    } catch {
+      // Nutzer hat Teilen-Dialog abgebrochen
     }
   };
 
@@ -70,6 +92,7 @@ export function OnlineLobbyModal({
         className="w-full max-w-lg max-h-[90vh] flex flex-col rounded-2xl bg-stone-950 border border-amber-500/40 shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
+        {/* Header */}
         <div className="px-5 py-3.5 border-b border-stone-800 flex items-center justify-between">
           <div>
             <h2 className="text-lg font-black text-amber-300">Mit Freunden spielen (P2P)</h2>
@@ -88,6 +111,7 @@ export function OnlineLobbyModal({
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
+          {/* AKTIVER WARTERAUM */}
           {activeSession ? (
             <div className="space-y-4">
               <div className="rounded-2xl bg-emerald-950/50 border border-emerald-500/30 p-4 text-center">
@@ -104,17 +128,44 @@ export function OnlineLobbyModal({
                   </span>
                   <button
                     type="button"
-                    onClick={() => handleCopyCode(activeSession.roomCode)}
+                    data-testid="btn-copy-room-code"
+                    onClick={() => handleCopy(activeSession.roomCode, 'code')}
                     className="px-2.5 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-xs font-semibold text-stone-200 cursor-pointer"
                   >
-                    {copied ? 'Kopiert ✓' : 'Kopieren'}
+                    {copiedMode === 'code' ? 'Code kopiert ✓' : 'Code kopieren'}
                   </button>
                 </div>
-                <div className="text-[11px] text-stone-300 mt-1">
-                  Teile diesen 4-stelligen Code mit deinen Mitspielern.
+                <div className="mt-2.5 pt-2.5 border-t border-emerald-500/20 space-y-2">
+                  <div className="flex items-center justify-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      data-testid="btn-copy-invite-link"
+                      onClick={() => handleCopy(activeInviteUrl, 'link')}
+                      className="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-xs font-bold text-amber-200 cursor-pointer transition"
+                    >
+                      {copiedMode === 'link' ? 'Direktlink kopiert ✓' : 'Direktlink kopieren'}
+                    </button>
+                    {canNativeShare && (
+                      <button
+                        type="button"
+                        data-testid="btn-share-invite-link"
+                        onClick={() => void handleNativeShare()}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white cursor-pointer transition"
+                      >
+                        Teilen …
+                      </button>
+                    )}
+                  </div>
+                  <div
+                    data-testid="lobby-invite-url"
+                    className="text-[11px] font-mono text-stone-300/90 bg-stone-950/60 border border-white/10 rounded-lg px-2.5 py-1.5 break-all select-all"
+                  >
+                    {activeInviteUrl}
+                  </div>
                 </div>
               </div>
 
+              {/* Verbindungsstatus */}
               <div className="flex items-center justify-between text-xs px-3 py-2 rounded-xl bg-stone-900 border border-stone-800">
                 <span className="text-stone-400">Verbindungsstatus</span>
                 <span
@@ -133,6 +184,7 @@ export function OnlineLobbyModal({
                 </span>
               </div>
 
+              {/* Sitzplätze */}
               <div className="space-y-2">
                 <div className="text-xs font-semibold text-stone-300">Tisch-Plätze</div>
                 {activeSession.seats.length === 0 ? (
@@ -197,6 +249,7 @@ export function OnlineLobbyModal({
                 </div>
               )}
 
+              {/* Host-Aktionen: erst Verbindung prüfen, dann starten */}
               {activeSession.role === 'host' ? (
                 <div className="flex flex-col gap-2">
                   <button
@@ -251,6 +304,7 @@ export function OnlineLobbyModal({
             </div>
           ) : (
             <>
+              {/* PARALLELE GESPEICHERTE ONLINE-TISCHE */}
               {room.savedSessions.length > 0 && (
                 <div className="space-y-2">
                   <div className="text-xs font-bold text-amber-300 uppercase tracking-wider">
@@ -302,6 +356,7 @@ export function OnlineLobbyModal({
                 </div>
               )}
 
+              {/* TABS: NEU ERÖFFNEN / BEITRETEN */}
               <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-stone-900 border border-stone-800">
                 <button
                   type="button"
@@ -329,7 +384,20 @@ export function OnlineLobbyModal({
                 </button>
               </div>
 
+              {/* Gemeinsame Felder: Spielart & Name */}
               <div className="space-y-3">
+                {initialInvite && tab === 'join' && (
+                  <div
+                    data-testid="invite-detected-banner"
+                    className="rounded-xl bg-emerald-950/60 border border-emerald-500/40 px-3 py-2 text-xs text-emerald-200"
+                  >
+                    Einladung für <strong>{GAME_LABELS[initialInvite.game]}</strong> (Raum{' '}
+                    <span className="font-mono font-bold text-amber-300">
+                      {initialInvite.roomCode}
+                    </span>
+                    ) erkannt. Prüfe deinen Namen und tritt bei!
+                  </div>
+                )}
                 <div>
                   <label className="block text-xs font-semibold text-stone-300 mb-1.5">
                     Spielart

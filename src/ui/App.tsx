@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { createInitialGameState } from '../engine/stateMachine';
 import { createInitialDokoState } from '../games/doppelkopf/engine';
 import { createInitialSchafkopfState } from '../games/schafkopf/engine';
+import { parseInviteParams, type InviteParams } from '../net/types';
 import { useOnlineRoom } from '../net/useOnlineRoom';
 import { loadSettings, saveSettings, type AppSettings } from '../storage/localStore';
 import { CARD_THEMES } from '../themes';
@@ -17,7 +18,12 @@ type ActiveView = 'home' | GameModeId;
 
 function getInitialView(): ActiveView {
   try {
-    const param = new URLSearchParams(window.location.search).get('game');
+    const params = new URLSearchParams(window.location.search);
+    // Bei einem Einladungslink (?join=XXXX) bleiben wir auf der Startseite und öffnen die Lobby
+    if (params.has('join')) {
+      return 'home';
+    }
+    const param = params.get('game');
     if (param === 'skat' || param === 'schafkopf' || param === 'doppelkopf') {
       return param;
     }
@@ -28,20 +34,39 @@ function getInitialView(): ActiveView {
 }
 
 export function App() {
+  const [initialInvite, setInitialInvite] = useState<InviteParams | null>(() =>
+    typeof window !== 'undefined' ? parseInviteParams(window.location.search) : null,
+  );
   const [view, setView] = useState<ActiveView>(() => getInitialView());
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [showSettings, setShowSettings] = useState(false);
-  const [showOnlineLobby, setShowOnlineLobby] = useState(false);
+  const [showOnlineLobby, setShowOnlineLobby] = useState(() => initialInvite !== null);
   const [rulesGame, setRulesGame] = useState<GameModeId | null>(null);
 
   const onlineRoom = useOnlineRoom();
   const theme = CARD_THEMES[settings.cardTheme] ?? CARD_THEMES['german-classic'];
+
+  // Einladungs-Parameter nach dem Auslesen sauber aus der Adresszeile entfernen
+  useEffect(() => {
+    if (!initialInvite) return;
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('join')) {
+        url.searchParams.delete('join');
+        url.searchParams.delete('game');
+        window.history.replaceState({}, '', url.toString());
+      }
+    } catch {
+      // ignore
+    }
+  }, [initialInvite]);
 
   const updateSettings = (next: AppSettings) => {
     setSettings(next);
     saveSettings(next);
   };
 
+  // Wenn ein Gast im Warteraum ist und der Host das Spiel startet -> automatisch an den Tisch wechseln!
   useEffect(() => {
     const sess = onlineRoom.session;
     if (sess && sess.role === 'guest' && sess.started && showOnlineLobby) {
@@ -51,6 +76,7 @@ export function App() {
   }, [onlineRoom.session, showOnlineLobby]);
 
   const handleSelectOfflineGame = (game: GameModeId) => {
+    // Offline-Einzelspiel trennt ggf. aktive Online-Sitzung (bleibt aber gespeichert!)
     if (onlineRoom.session) {
       onlineRoom.disconnectRoom();
     }
@@ -138,9 +164,14 @@ export function App() {
       {showOnlineLobby && (
         <OnlineLobbyModal
           room={onlineRoom}
-          onClose={() => setShowOnlineLobby(false)}
+          initialInvite={initialInvite}
+          onClose={() => {
+            setShowOnlineLobby(false);
+            setInitialInvite(null);
+          }}
           onEnterGame={(game) => {
             setShowOnlineLobby(false);
+            setInitialInvite(null);
             setView(game);
           }}
           onHostStartGame={handleHostStartOnlineGame}
