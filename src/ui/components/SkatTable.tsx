@@ -402,7 +402,7 @@ export function SkatTable({
   ];
 
   return (
-    <div className="h-dvh w-full felt-table wood-rim flex flex-col justify-between overflow-hidden text-stone-100">
+    <div className="h-full w-full felt-table wood-rim flex flex-col justify-between overflow-hidden text-stone-100">
       <header className="flex items-center justify-between gap-2 px-3 py-2 bg-stone-950/65 border-b border-white/10 backdrop-blur-xs z-30">
         <div className="flex items-center gap-2 shrink-0">
           <button

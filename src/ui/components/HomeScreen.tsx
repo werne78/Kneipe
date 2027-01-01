@@ -59,8 +59,9 @@ export function HomeScreen({
   return (
     <div
       data-testid="home-screen"
-      className="min-h-dvh w-full felt-table wood-rim text-stone-100 flex flex-col justify-between overflow-y-auto"
+      className="min-h-full w-full felt-table wood-rim text-stone-100 flex flex-col justify-between overflow-y-auto"
     >
+      {/* Top Bar */}
       <header className="flex items-center justify-between px-4 sm:px-6 py-3 bg-stone-950/55 border-b border-white/10">
         <div className="flex items-center gap-2">
           <span className="font-black text-xl sm:text-2xl text-amber-400 tracking-tight">
@@ -96,6 +97,7 @@ export function HomeScreen({
         </div>
       </header>
 
+      {/* Hero & Spielauswahl */}
       <main className="flex-1 flex flex-col items-center justify-center px-4 py-6 sm:py-10 max-w-5xl mx-auto w-full">
         <div className="text-center mb-6 sm:mb-8">
           <h1 className="text-2xl sm:text-4xl font-black text-white tracking-tight">
@@ -157,6 +159,7 @@ export function HomeScreen({
         </div>
       </main>
 
+      {/* Footer */}
       <footer className="px-4 py-3 text-center text-[11px] text-emerald-200/65">
         Aktives Kartenblatt: <strong className="text-amber-300">{theme.name}</strong> · Open-Source (MIT) · Keine Datenerhebung
       </footer>
